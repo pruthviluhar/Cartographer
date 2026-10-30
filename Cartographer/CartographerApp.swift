@@ -1,21 +1,53 @@
-//
-//  CartographerApp.swift
-//  Cartographer
-//
-//  Created by Pruthvi Luhar on 24/08/26.
-//
-
 import SwiftUI
-import CoreData
+import SwiftData
 
 @main
 struct CartographerApp: App {
-    let persistenceController = PersistenceController.shared
+
+    @State private var router = AppRouter()
+
+    // MARK: - Settings
+
+    @AppStorage("appearanceMode")
+    private var appearanceMode = "system"
 
     var body: some Scene {
+
         WindowGroup {
-            ContentView()
-                .environment(\.managedObjectContext, persistenceController.container.viewContext)
+
+            Group {
+
+                if router.showHome {
+                    MainTabView()
+                } else {
+                    WelcomeView()
+                }
+            }
+            .environment(router)
+
+            // MARK: - Appearance
+
+            .preferredColorScheme(selectedColorScheme)
+        }
+        .modelContainer(
+            CartographerModelContainer.shared
+        )
+    }
+
+    // MARK: - Appearance Helper
+
+    private var selectedColorScheme: ColorScheme? {
+
+        switch appearanceMode {
+
+        case "light":
+            return .light
+
+        case "dark":
+            return .dark
+
+        default:
+            return nil
         }
     }
 }
