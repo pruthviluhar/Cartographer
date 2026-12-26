@@ -20,3 +20,7 @@ GoogleService-Info.plist
 
 # Local instructions
 AGENTS.md
+.DS_Store
+xcuserdata/
+DerivedData/
+build/
