@@ -24,3 +24,7 @@ AGENTS.md
 xcuserdata/
 DerivedData/
 build/
+.DS_Store
+xcuserdata/
+DerivedData/
+build/
