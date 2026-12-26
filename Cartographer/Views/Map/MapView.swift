@@ -35,6 +35,7 @@ struct MapView: View {
     @State private var searchText = ""
     @State private var searchResults: [MKMapItem] = []
     @State private var isSearching = false
+    @FocusState private var searchPresented: Bool
     @State private var searchTask: Task<Void, Never>?
 
     // MARK: - Sheets
@@ -42,6 +43,12 @@ struct MapView: View {
     @State private var showMapStyleSheet = false
     @State private var showAddPlace = false
     @State private var showRoutes = false
+    @State private var showShare = false
+    @State private var showLocationAlert = false
+    @State private var overlapping: [PlaceModel] = []
+    @State private var suggestedName = ""
+    @State private var visibleCamera: MKMapCamera?
+    @State private var viewport = CGSize(width: 390, height: 844)
 
     // MARK: - Settings
 
@@ -61,7 +68,7 @@ struct MapView: View {
 
     // MARK: - Location
 
-    private let locationManager = CLLocationManager()
+    @State private var locationManager = CLLocationManager()
 
     // MARK: - Init
 
@@ -97,29 +104,67 @@ struct MapView: View {
     var body: some View {
 
         ZStack {
-
-            mapContent
-
-            topControls
-
-            searchResultsOverlay
-
-            rightControls
-
-            bottomControls
+            mapContent.ignoresSafeArea()
+            if searchPresented {
+                Color.clear.contentShape(Rectangle()).onTapGesture { finishSearch() }
+            } else {
+                rightControls
+                bottomControls
+            }
         }
-        .ignoresSafeArea()
-        .background(
-            CartographerTheme.background
-        )
-        .toolbar(
-            .hidden,
-            for: .navigationBar
-        )
-        .toolbar(
-            .hidden,
-            for: .tabBar
-        )
+        .overlay(alignment: .top) {
+            VStack(spacing: 8) {
+                Text(map.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .glassEffect(.regular, in: Capsule())
+                    .accessibilityAddTraits(.isHeader)
+                if searchPresented && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    searchMatches
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            if focusedRoute != nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                mapSearchField
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Map style", systemImage: selectedMapStyle.icon) { finishSearch(); showMapStyleSheet = true }
+            }
+        }
+        .confirmationDialog("Choose a place", isPresented: Binding(
+            get: { !overlapping.isEmpty }, set: { if !$0 { overlapping = [] } }
+        ), titleVisibility: .visible) {
+            ForEach(overlapping, id: \.id) { place in
+                Button(place.name) { selectedCoordinate = nil; selectedPlace = place }
+            }
+        }
+        .sheet(item: $selectedPlace) { place in
+            PlaceDetailView(place: place).presentationDetents([.medium, .large])
+        }
+        .alert("Location access is off", isPresented: $showLocationAlert) {
+            Button("Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Allow location access in Settings to find yourself on the map.") }
+        .sheet(isPresented: $showShare) {
+            ShareMapView(map: map, region: currentRegion ?? fallbackRegion, size: viewport,
+                         style: selectedMapStyle, routes: displayedRoutes, camera: visibleCamera)
+        }
 
         // MARK: Map Style Sheet
 
@@ -134,14 +179,14 @@ struct MapView: View {
         // MARK: Add Place
 
         .sheet(
-            isPresented: $showAddPlace
+            isPresented: $showAddPlace, onDismiss: { selectedCoordinate = nil; suggestedName = "" }
         ) {
 
             if let coordinate = selectedCoordinate {
 
                 AddPlaceView(
                     coordinate: coordinate,
-                    map: map
+                    map: map, suggestedName: suggestedName
                 )
             }
         }
@@ -184,6 +229,8 @@ struct MapView: View {
                 return
             }
 
+            isSearching = true
+            searchResults = []
             searchTask = Task {
 
                 do {
@@ -212,878 +259,86 @@ struct MapView: View {
     }
 }
 
-// MARK: - Map Content
-
 private extension MapView {
-
-    var mapContent: some View {
-
-        MapReader { proxy in
-
-            Map(
-                position: $position
-            ) {
-
-                // =====================================================
-                // USER LOCATION
-                // =====================================================
-
-                if showUserLocation {
-
-                    UserAnnotation()
+    var mapSearchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search Maps", text: $searchText)
+                .focused($searchPresented)
+                .textFieldStyle(.plain)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .onSubmit {
+                    if let first = searchResults.first { selectSearchResult(first) }
                 }
-
-                // =====================================================
-                // ROUTES
-                // =====================================================
-
-                ForEach(
-                    displayedRoutes,
-                    id: \.id
-                ) { route in
-
-                    let sortedPoints =
-                        route.points.sorted {
-                            $0.order < $1.order
-                        }
-
-                    // -------------------------------------------------
-                    // Route Line
-                    // -------------------------------------------------
-
-                    if sortedPoints.count >= 2 {
-
-                        MapPolyline(
-                            coordinates:
-                                sortedPoints.map {
-                                    CLLocationCoordinate2D(
-                                        latitude:
-                                            $0.latitude,
-                                        longitude:
-                                            $0.longitude
-                                    )
-                                }
-                        )
-                        .stroke(
-                            CartographerTheme.primary,
-                            lineWidth: 7
-                        )
-
-                        MapPolyline(
-                            coordinates:
-                                sortedPoints.map {
-                                    CLLocationCoordinate2D(
-                                        latitude:
-                                            $0.latitude,
-                                        longitude:
-                                            $0.longitude
-                                    )
-                                }
-                        )
-                        .stroke(
-                            .white.opacity(0.85),
-                            lineWidth: 2
-                        )
-                    }
-
-                    // -------------------------------------------------
-                    // Route Point Markers
-                    // -------------------------------------------------
-
-                    ForEach(
-                        Array(
-                            sortedPoints.enumerated()
-                        ),
-                        id: \.element.id
-                    ) { index, point in
-
-                        let coordinate =
-                            CLLocationCoordinate2D(
-                                latitude:
-                                    point.latitude,
-                                longitude:
-                                    point.longitude
-                            )
-
-                        Annotation(
-                            routePointTitle(
-                                index: index,
-                                total:
-                                    sortedPoints.count
-                            ),
-                            coordinate:
-                                coordinate
-                        ) {
-
-                            routeMarker(
-                                index: index,
-                                total:
-                                    sortedPoints.count
-                            )
-                        }
-                    }
-                }
-
-                // =====================================================
-                // SAVED PLACES
-                // =====================================================
-
-                ForEach(
-                    mapPlaces,
-                    id: \.id
-                ) { place in
-
-                    let coordinate =
-                        CLLocationCoordinate2D(
-                            latitude:
-                                place.latitude,
-                            longitude:
-                                place.longitude
-                        )
-
-                    Annotation(
-                        place.name,
-                        coordinate:
-                            coordinate
-                    ) {
-
-                        Button {
-
-                            selectedPlace =
-                                place
-
-                            selectedCoordinate =
-                                coordinate
-
-                            RecentItemsManager.shared
-                                .recordPlace(place)
-
-                            withAnimation(
-                                .easeInOut(
-                                    duration: 0.4
-                                )
-                            ) {
-
-                                position =
-                                    .camera(
-                                        MapCamera(
-                                            centerCoordinate:
-                                                coordinate,
-                                            distance: 1200
-                                        )
-                                    )
-                            }
-
-                        } label: {
-
-                            VStack(
-                                spacing: 3
-                            ) {
-
-                                Image(
-                                    systemName:
-                                        categoryIcon(
-                                            place.category
-                                        )
-                                )
-                                .font(
-                                    .system(
-                                        size: 15,
-                                        weight: .bold
-                                    )
-                                )
-                                .foregroundStyle(
-                                    .white
-                                )
-                                .frame(
-                                    width: 38,
-                                    height: 38
-                                )
-                                .background(
-                                    categoryColor(
-                                        place.category
-                                    )
-                                )
-                                .clipShape(
-                                    Circle()
-                                )
-                                .overlay {
-
-                                    Circle()
-                                        .stroke(
-                                            .white,
-                                            lineWidth: 2
-                                        )
-                                }
-                                .shadow(
-                                    color:
-                                        .black.opacity(0.3),
-                                    radius: 5,
-                                    y: 2
-                                )
-
-                                Text(
-                                    place.name
-                                )
-                                .font(
-                                    .system(
-                                        size: 11,
-                                        weight: .semibold
-                                    )
-                                )
-                                .foregroundStyle(
-                                    CartographerTheme.textPrimary
-                                )
-                                .lineLimit(1)
-                                .padding(
-                                    .horizontal,
-                                    6
-                                )
-                                .padding(
-                                    .vertical,
-                                    3
-                                )
-                                .background(
-                                    .ultraThinMaterial
-                                )
-                                .clipShape(
-                                    Capsule()
-                                )
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                // =====================================================
-                // SELECTED LOCATION
-                // =====================================================
-
-                if let selectedCoordinate {
-
-                    Annotation(
-                        "Selected Location",
-                        coordinate:
-                            selectedCoordinate
-                    ) {
-
-                        Image(
-                            systemName:
-                                "mappin.and.ellipse"
-                        )
-                        .font(
-                            .system(
-                                size: 28,
-                                weight: .bold
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.destructive
-                        )
-                        .shadow(
-                            color:
-                                .black.opacity(0.35),
-                            radius: 5,
-                            y: 2
-                        )
-                    }
-                }
+            if searchPresented {
+                Button("Cancel search", systemImage: "xmark.circle.fill") { finishSearch() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
             }
-
-            // =========================================================
-            // MAP STYLE
-            // =========================================================
-
-            .mapStyle(
-                currentMapStyle
-            )
-
-            // =========================================================
-            // MAP CONTROLS
-            // =========================================================
-
-            .mapControls {
-
-                if showCompass {
-
-                    MapCompass()
-                }
-
-                MapScaleView()
-            }
-
-            // =========================================================
-            // CAMERA CHANGE
-            // =========================================================
-
-            .onMapCameraChange(
-                frequency: .continuous
-            ) { context in
-
-                currentRegion =
-                    context.region
-            }
-
-            // =========================================================
-            // MAP TAP
-            // =========================================================
-
-            .simultaneousGesture(
-                SpatialTapGesture()
-                    .onEnded { value in
-
-                        guard let coordinate =
-                            proxy.convert(
-                                value.location,
-                                from: .local
-                            )
-                        else {
-                            return
-                        }
-
-                        selectedCoordinate =
-                            coordinate
-
-                        selectedPlace = nil
-                    }
-            )
         }
-    }
-}
-
-// MARK: - Route Marker
-
-private extension MapView {
-
-    func routePointTitle(
-        index: Int,
-        total: Int
-    ) -> String {
-
-        if index == 0 {
-            return "Start Point"
-        }
-
-        if index == total - 1 {
-            return "End Point"
-        }
-
-        return "Point \(index + 1)"
+        .font(.body)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: 540, minHeight: 44)
+        .glassEffect(.regular, in: Capsule())
     }
 
-    func routeMarker(
-        index: Int,
-        total: Int
-    ) -> some View {
+    func finishSearch() {
+        searchPresented = false
+        searchText = ""
+        searchResults = []
+        searchTask?.cancel()
+    }
 
-        let isStart =
-            index == 0
-
-        let isEnd =
-            index == total - 1
-
-        let markerColor: Color = {
-
-            if isStart {
-                return .green
-            }
-
-            if isEnd {
-                return .red
-            }
-
-            return CartographerTheme.primary
-        }()
-
-        return ZStack {
-
-            // Glow
-
-            Circle()
-                .fill(
-                    markerColor
-                )
-                .blur(
-                    radius: 8
-                )
-                .opacity(0.35)
-                .frame(
-                    width: 38,
-                    height: 38
-                )
-
-            // Main circle
-
-            Circle()
-                .fill(
-                    markerColor
-                )
-                .frame(
-                    width: 42,
-                    height: 42
-                )
-
-            // White border
-
-            Circle()
-                .stroke(
-                    .white,
-                    lineWidth: 3
-                )
-                .frame(
-                    width: 42,
-                    height: 42
-                )
-
-            // Icon / Number
-
-            if isStart {
-
-                Image(
-                    systemName:
-                        "play.fill"
-                )
-                .font(
-                    .system(
-                        size: 12,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(
-                    .white
-                )
-
-            } else if isEnd {
-
-                Image(
-                    systemName:
-                        "flag.fill"
-                )
-                .font(
-                    .system(
-                        size: 13,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(
-                    .white
-                )
-
+    @ViewBuilder var searchMatches: some View {
+        Group {
+            if isSearching {
+                ProgressView("Searching…").padding()
+            } else if searchResults.isEmpty {
+                Text("No places found").foregroundStyle(.secondary).padding()
             } else {
-
-                Text(
-                    "\(index + 1)"
-                )
-                .font(
-                    .system(
-                        size: 14,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(
-                    .white
-                )
-            }
-        }
-        .shadow(
-            color:
-                .black.opacity(0.3),
-            radius: 6,
-            y: 3
-        )
-    }
-}
-
-// MARK: - Top Controls
-
-private extension MapView {
-
-    var topControls: some View {
-
-        VStack {
-
-            HStack(
-                spacing: 8
-            ) {
-
-                // -----------------------------------------------------
-                // Back
-                // -----------------------------------------------------
-
-                Button {
-
-                    dismiss()
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            "chevron.left"
-                    )
-                    .font(
-                        .system(
-                            size: 17,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-                    .frame(
-                        width: 44,
-                        height: 44
-                    )
-                    .background(
-                        .ultraThinMaterial
-                    )
-                    .clipShape(
-                        Circle()
-                    )
-                    .overlay {
-
-                        Circle()
-                            .stroke(
-                                CartographerTheme.divider,
-                                lineWidth: 0.8
-                            )
-                    }
-                }
-                .buttonStyle(.plain)
-
-                // -----------------------------------------------------
-                // Search
-                // -----------------------------------------------------
-
-                HStack(
-                    spacing: 9
-                ) {
-
-                    Image(
-                        systemName:
-                            "magnifyingglass"
-                    )
-                    .font(
-                        .system(
-                            size: 16,
-                            weight: .medium
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-
-                    TextField(
-                        "Search Maps",
-                        text: $searchText
-                    )
-                    .font(
-                        .system(
-                            size: 16,
-                            weight: .medium
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-                    .textInputAutocapitalization(
-                        .words
-                    )
-                    .autocorrectionDisabled()
-
-                    if isSearching {
-
-                        ProgressView()
-                            .controlSize(.small)
-
-                    } else if !searchText.isEmpty {
-
-                        Button {
-
-                            searchText = ""
-                            searchResults = []
-
-                        } label: {
-
-                            Image(
-                                systemName:
-                                    "xmark.circle.fill"
-                            )
-                            .font(
-                                .system(size: 17)
-                            )
-                            .foregroundStyle(
-                                CartographerTheme.textSecondary
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(
-                    .horizontal,
-                    13
-                )
-                .frame(
-                    height: 44
-                )
-                .background(
-                    .ultraThinMaterial
-                )
-                .clipShape(
-                    Capsule()
-                )
-                .overlay {
-
-                    Capsule()
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 0.8
-                        )
-                }
-
-                // -----------------------------------------------------
-                // Map Style
-                // -----------------------------------------------------
-
-                Button {
-
-                    showMapStyleSheet = true
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            mapStyleIcon
-                    )
-                    .font(
-                        .system(
-                            size: 17,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-                    .frame(
-                        width: 44,
-                        height: 44
-                    )
-                    .background(
-                        .ultraThinMaterial
-                    )
-                    .clipShape(
-                        Circle()
-                    )
-                    .overlay {
-
-                        Circle()
-                            .stroke(
-                                CartographerTheme.divider,
-                                lineWidth: 0.8
-                            )
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(
-                .horizontal,
-                12
-            )
-            .padding(
-                .top,
-                52
-            )
-
-            Spacer()
-        }
-        .frame(
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: .top
-        )
-    }
-}
-
-// MARK: - Search Results
-
-private extension MapView {
-
-    @ViewBuilder
-    var searchResultsOverlay: some View {
-
-        if !searchResults.isEmpty &&
-            !searchText.isEmpty {
-
-            VStack {
-
-                Spacer()
-                    .frame(
-                        height: 106
-                    )
-
-                HStack {
-
-                    VStack(
-                        alignment: .leading,
-                        spacing: 0
-                    ) {
-
-                        ForEach(
-                            Array(
-                                searchResults
-                                    .prefix(6)
-                                    .enumerated()
-                            ),
-                            id: \.offset
-                        ) { index, item in
-
-                            Button {
-
-                                selectSearchResult(
-                                    item
-                                )
-
-                            } label: {
-
-                                searchResultRow(
-                                    item
-                                )
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(searchResults.prefix(8).enumerated()), id: \.offset) { index, item in
+                            if index > 0 { Divider().padding(.leading, 48) }
+                            Button { selectSearchResult(item) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "mappin.circle.fill").foregroundStyle(.tint)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name ?? "Place").lineLimit(1)
+                                        if let address = item.address?.fullAddress {
+                                            Text(address).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 60)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-
-                            if index <
-                                min(
-                                    searchResults.count,
-                                    6
-                                ) - 1 {
-
-                                Divider()
-                                    .opacity(0.35)
-                            }
                         }
                     }
-                    .background(
-                        .ultraThinMaterial
-                    )
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: 20,
-                            style: .continuous
-                        )
-                    )
-                    .overlay {
-
-                        RoundedRectangle(
-                            cornerRadius: 20,
-                            style: .continuous
-                        )
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 0.8
-                        )
-                    }
-                    .shadow(
-                        color:
-                            .black.opacity(0.18),
-                        radius: 18,
-                        y: 8
-                    )
-
-                    Spacer()
                 }
-                .padding(
-                    .horizontal,
-                    12
-                )
-
-                Spacer()
+                .frame(maxHeight: min(360, CGFloat(searchResults.count) * 61))
             }
-            .frame(
-                maxWidth: .infinity,
-                maxHeight: .infinity,
-                alignment: .top
-            )
         }
+        .frame(maxWidth: 540)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    func searchResultRow(
-        _ item: MKMapItem
-    ) -> some View {
-
-        HStack(
-            spacing: 12
-        ) {
-
-            Image(
-                systemName:
-                    "mappin.circle.fill"
-            )
-            .font(
-                .system(
-                    size: 24,
-                    weight: .medium
-                )
-            )
-            .foregroundStyle(
-                CartographerTheme.primary
-            )
-
-            VStack(
-                alignment: .leading,
-                spacing: 3
-            ) {
-
-                Text(
-                    item.name ??
-                    "Unknown Place"
-                )
-                .font(
-                    .system(
-                        size: 15,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-                .lineLimit(1)
-
-                if let title =
-                    item.placemark.title {
-
-                    Text(title)
-                        .font(
-                            .system(
-                                size: 12
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.textSecondary
-                        )
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            Image(
-                systemName:
-                    "arrow.up.left"
-            )
-            .font(
-                .system(size: 12)
-            )
-            .foregroundStyle(
-                CartographerTheme.textSecondary
-            )
-        }
-        .padding(
-            .horizontal,
-            15
-        )
-        .frame(
-            height: 58
-        )
-        .contentShape(Rectangle())
+    var mapContent: some View {
+        CollectionMap(pins: mapPlaces.map { MapPin($0) }, paths: displayedRoutes.map { MapPath($0) },
+                      position: position, style: selectedMapStyle, realistic: realisticElevation,
+                      compass: showCompass, user: showUserLocation, selection: selectedCoordinate,
+                      onRegion: { currentRegion = $0; viewport = $1; visibleCamera = $2 },
+                      onSelect: { id in
+                          selectedCoordinate = nil
+                          selectedPlace = mapPlaces.first { $0.id == id }
+                      },
+                      onTap: { suggestedName = ""; selectedCoordinate = $0 },
+                      onOverlap: { ids in overlapping = mapPlaces.filter { ids.contains($0.id) } })
     }
 }
 
@@ -1107,6 +362,9 @@ private extension MapView {
 
                     // -------------------------------------------------
                     // Location
+                    Button { showShare = true } label: {
+                        Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Share map")
                     // -------------------------------------------------
 
                     Button {
@@ -1320,9 +578,8 @@ private extension MapView {
 
                 Button {
 
-                    guard selectedCoordinate != nil
-                    else {
-                        return
+                    if selectedCoordinate == nil {
+                        selectedCoordinate = (currentRegion ?? fallbackRegion).center
                     }
 
                     showAddPlace = true
@@ -1371,11 +628,7 @@ private extension MapView {
                     )
                 }
                 .buttonStyle(.plain)
-                .opacity(
-                    selectedCoordinate == nil
-                    ? 0.55
-                    : 1.0
-                )
+                .accessibilityHint("Adds a pin at the selected location or map center")
             }
             .padding(
                 .horizontal,
@@ -1444,7 +697,7 @@ private extension MapView {
             }
 
         } catch {
-
+            guard !Task.isCancelled else { return }
             await MainActor.run {
 
                 searchResults = []
@@ -1458,10 +711,11 @@ private extension MapView {
     ) {
 
         let coordinate =
-            item.placemark.coordinate
-
-        selectedCoordinate =
-            coordinate
+            item.location.coordinate
+        selectedCoordinate = coordinate
+        searchPresented = false
+        suggestedName = item.name ?? ""
+        showAddPlace = true
 
         selectedPlace = nil
 
@@ -1577,6 +831,11 @@ private extension MapView {
 
     func requestUserLocation() {
 
+        if [.denied, .restricted].contains(locationManager.authorizationStatus) {
+            showLocationAlert = true
+            return
+        }
+        showUserLocation = true
         locationManager
             .requestWhenInUseAuthorization()
 
@@ -1676,55 +935,10 @@ private extension MapView {
     var fallbackRegion: MKCoordinateRegion {
 
         // -------------------------------------------------------------
-        // Places first
-        // -------------------------------------------------------------
+        let coordinates = mapPlaces.map { MapPin($0).coordinate } +
+            mapRoutes.flatMap { MapPath($0).points.map(\.coordinate) }
+        if !coordinates.isEmpty { return region(from: coordinates) }
 
-        if !mapPlaces.isEmpty {
-
-            let coordinates =
-                mapPlaces.map {
-
-                    CLLocationCoordinate2D(
-                        latitude:
-                            $0.latitude,
-                        longitude:
-                            $0.longitude
-                    )
-                }
-
-            return region(
-                from: coordinates
-            )
-        }
-
-        // -------------------------------------------------------------
-        // Routes
-        // -------------------------------------------------------------
-
-        let routePoints =
-            mapRoutes.flatMap {
-                $0.points
-            }
-
-        if !routePoints.isEmpty {
-
-            let coordinates =
-                routePoints.map {
-
-                    CLLocationCoordinate2D(
-                        latitude:
-                            $0.latitude,
-                        longitude:
-                            $0.longitude
-                    )
-                }
-
-            return region(
-                from: coordinates
-            )
-        }
-
-        // -------------------------------------------------------------
         // India fallback
         // -------------------------------------------------------------
 
@@ -1813,9 +1027,9 @@ private extension MapView {
             span:
                 MKCoordinateSpan(
                     latitudeDelta:
-                        latitudeDelta,
+                        min(latitudeDelta, 170),
                     longitudeDelta:
-                        longitudeDelta
+                        min(longitudeDelta, 359)
                 )
         )
     }
@@ -1839,134 +1053,6 @@ private extension MapView {
                         20
                 )
         )
-    }
-}
-
-// MARK: - Map Style
-
-private extension MapView {
-
-    var currentMapStyle: MapStyle {
-
-        switch selectedMapStyle {
-
-        case .standard:
-
-            return .standard(
-                elevation:
-                    realisticElevation
-                    ? .realistic
-                    : .flat
-            )
-
-        case .satellite:
-
-            return .imagery(
-                elevation:
-                    realisticElevation
-                    ? .realistic
-                    : .flat
-            )
-
-        case .hybrid:
-
-            return .hybrid(
-                elevation:
-                    realisticElevation
-                    ? .realistic
-                    : .flat
-            )
-        }
-    }
-
-    var mapStyleIcon: String {
-
-        switch selectedMapStyle {
-
-        case .standard:
-            return "map"
-
-        case .satellite:
-            return "globe.americas.fill"
-
-        case .hybrid:
-            return "square.3.layers.3d"
-        }
-    }
-}
-
-// MARK: - Category
-
-private extension MapView {
-
-    func categoryIcon(
-        _ category: String
-    ) -> String {
-
-        switch category.lowercased() {
-
-        case "food":
-            return "fork.knife"
-
-        case "coffee":
-            return "cup.and.saucer.fill"
-
-        case "hotel":
-            return "bed.double.fill"
-
-        case "nature":
-            return "leaf.fill"
-
-        case "temple":
-            return "building.columns.fill"
-
-        case "shopping":
-            return "bag.fill"
-
-        case "travel":
-            return "airplane"
-
-        case "work":
-            return "briefcase.fill"
-
-        default:
-            return "mappin"
-        }
-    }
-
-    func categoryColor(
-        _ category: String
-    ) -> Color {
-
-        switch category.lowercased() {
-
-        case "food":
-            return .orange
-
-        case "coffee":
-            return .brown
-
-        case "hotel":
-            return .purple
-
-        case "nature":
-            return .green
-
-        case "temple":
-            return .pink
-
-        case "shopping":
-            return .blue
-
-        case "travel":
-            return .cyan
-
-        case "work":
-            return .indigo
-
-        default:
-            return CartographerTheme.primary
-        }
     }
 }
 

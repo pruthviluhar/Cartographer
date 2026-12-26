@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		882CA9EB30BF9DD200705DDC /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 882CA9EA30BF9DD200705DDC /* FirebaseAuth */; };
+		882CA9ED30BF9DD200705DDC /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 882CA9EC30BF9DD200705DDC /* FirebaseCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		88774EB4303C4399005346C1 /* Cartographer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cartographer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +28,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				882CA9ED30BF9DD200705DDC /* FirebaseCore in Frameworks */,
+				882CA9EB30BF9DD200705DDC /* FirebaseAuth in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -65,6 +72,8 @@
 			);
 			name = Cartographer;
 			packageProductDependencies = (
+				882CA9EA30BF9DD200705DDC /* FirebaseAuth */,
+				882CA9EC30BF9DD200705DDC /* FirebaseCore */,
 			);
 			productName = Cartographer;
 			productReference = 88774EB4303C4399005346C1 /* Cartographer.app */;
@@ -94,6 +103,9 @@
 			);
 			mainGroup = 88774EAB303C4399005346C1;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				882CA9E930BF9DD200705DDC /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 88774EB5303C4399005346C1 /* Products */;
 			projectDirPath = "";
@@ -247,12 +259,14 @@
 		88774EC5303C4399005346C1 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "CartographerLight CartographerDark CartographerMono";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Show your location on maps and track progress while navigating a route.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -278,12 +292,14 @@
 		88774EC6303C4399005346C1 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "CartographerLight CartographerDark CartographerMono";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Show your location on maps and track progress while navigating a route.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -328,6 +344,30 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		882CA9E930BF9DD200705DDC /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		882CA9EA30BF9DD200705DDC /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 882CA9E930BF9DD200705DDC /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		882CA9EC30BF9DD200705DDC /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 882CA9E930BF9DD200705DDC /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 88774EAC303C4399005346C1 /* Project object */;
 }

@@ -15,6 +15,10 @@ final class PlaceModel {
     var name: String
     var category: String
     var notes: String
+    var symbol: String = "mappin"
+    var tintName: String = "Blue"
+    var address: String?
+    @Attribute(.externalStorage) var photo: Data?
 
     var latitude: Double
     var longitude: Double

@@ -38,6 +38,13 @@ final class MapModel {
     )
     var routes: [RouteModel] = []
 
+    var localThumbnail: URL? {
+        guard thumbnailName.hasPrefix("local:") else { return nil }
+        let file = String(thumbnailName.dropFirst(6))
+        guard file.hasSuffix(".jpg"), UUID(uuidString: String(file.dropLast(4))) != nil else { return nil }
+        return URL.documentsDirectory.appendingPathComponent(file)
+    }
+
     // MARK: - Init
 
     init(

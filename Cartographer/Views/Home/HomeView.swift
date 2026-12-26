@@ -10,6 +10,7 @@ import SwiftData
 import UIKit
 
 struct HomeView: View {
+    @EnvironmentObject private var auth: AuthenticationViewModel
 
     // MARK: - Environment
 
@@ -136,7 +137,9 @@ struct HomeView: View {
 
                     header
 
-                    searchBar
+                    LibrarySearchBar(text: $searchText)
+                        .frame(height: 44)
+                        .padding(.horizontal, -8)
 
                     // MARK: Pinned Maps
 
@@ -230,12 +233,7 @@ struct HomeView: View {
             }
         }
 
-        // MARK: Sample Data
-
-        .task {
-
-            createSampleDataIfNeeded()
-        }
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
@@ -252,7 +250,7 @@ private extension HomeView {
                 spacing: 4
             ) {
 
-                Text("Good Morning,")
+                Text("Welcome,")
                     .font(
                         .system(
                             size: 13,
@@ -265,7 +263,7 @@ private extension HomeView {
 
                 HStack(spacing: 5) {
 
-                    Text("Pruthvi")
+                    Text(auth.displayName).lineLimit(1)
                         .font(
                             .system(
                                 size: 24,
@@ -304,27 +302,8 @@ private extension HomeView {
 
             } label: {
 
-                Image("ProfilePhoto")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(
-                        width: 46,
-                        height: 46
-                    )
-                    .clipShape(Circle())
-                    .overlay {
-
-                        Circle()
-                            .stroke(
-                                Color.white.opacity(0.9),
-                                lineWidth: 2
-                            )
-                    }
-                    .shadow(
-                        color: .black.opacity(0.15),
-                        radius: 6,
-                        y: 3
-                    )
+                ProfileAvatar(emoji: auth.profileEmoji, photo: auth.profilePhoto, size: 46)
+                    .accessibilityLabel("Open profile")
             }
             .buttonStyle(.plain)
         }
@@ -333,71 +312,39 @@ private extension HomeView {
 
 // MARK: - Search Bar
 
-private extension HomeView {
+private struct LibrarySearchBar: UIViewRepresentable {
+    @Binding var text: String
 
-    var searchBar: some View {
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
-        HStack(spacing: 11) {
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.placeholder = "Search maps and places"
+        bar.delegate = context.coordinator
+        bar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return bar
+    }
 
-            Image(
-                systemName: "magnifyingglass"
-            )
-            .foregroundStyle(
-                CartographerTheme.textSecondary
-            )
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        if bar.text != text { bar.text = text }
+    }
 
-            TextField(
-                "Search maps and places...",
-                text: $searchText
-            )
-            .font(
-                .system(size: 14)
-            )
-            .foregroundStyle(
-                CartographerTheme.textPrimary
-            )
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        @Binding var text: String
+        init(text: Binding<String>) { _text = text }
 
-            if !searchText.isEmpty {
-
-                Button {
-
-                    searchText = ""
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            "xmark.circle.fill"
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-                }
-                .buttonStyle(.plain)
-            }
+        func searchBar(_ searchBar: UISearchBar, textDidChange value: String) { text = value }
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+        func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+            searchBar.setShowsCancelButton(true, animated: true)
         }
-        .padding(.horizontal, 15)
-        .frame(height: 48)
-        .background {
-
-            CartographerTheme.cardBackground
+        func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
+            searchBar.setShowsCancelButton(false, animated: true)
         }
-        .clipShape(
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-        )
-        .overlay {
-
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-            .stroke(
-                CartographerTheme.divider,
-                lineWidth: 1
-            )
+        func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+            text = ""
+            searchBar.resignFirstResponder()
         }
     }
 }
@@ -679,9 +626,7 @@ private extension HomeView {
             spacing: 12
         ) {
 
-            sectionHeader(
-                title: "Your Maps"
-            )
+            mapsHeader
 
             if regularMaps.isEmpty {
 
@@ -1242,67 +1187,42 @@ private extension HomeView {
 
 private extension HomeView {
 
-    func sectionHeader(
-        title: String
-    ) -> some View {
-
-        HStack {
-
-            Text(title)
-                .font(
-                    .system(
-                        size: 16,
-                        weight: .bold,
-                        design: .rounded
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-
-            Spacer()
-
-            if title == "Your Maps" {
-
-                Button {
-
-                    showAllMaps = true
-
-                } label: {
-
-                    Text("See All")
-                        .font(
-                            .system(
-                                size: 12,
-                                weight: .semibold
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.primary
-                        )
-                }
-                .buttonStyle(.plain)
-
-            } else {
-
-                Button("See All") {
-
-                    print(
-                        "\(title) See All"
-                    )
-                }
-                .font(
-                    .system(
-                        size: 12,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.primary
-                )
-                .buttonStyle(.plain)
+    var mapsHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                mapsTitle.fixedSize()
+                Spacer(minLength: 4)
+                mapsActions.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                mapsTitle
+                mapsActions
             }
         }
+    }
+
+    var mapsTitle: some View {
+        Text("Your Maps")
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .foregroundStyle(CartographerTheme.textPrimary)
+    }
+
+    var mapsActions: some View {
+        HStack(spacing: 16) {
+            ImportMapButton()
+                .labelStyle(.titleAndIcon)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(CartographerTheme.primary)
+
+            if !maps.isEmpty {
+                Button("See All") { showAllMaps = true }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(CartographerTheme.primary)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
     }
 }
 
@@ -1410,10 +1330,10 @@ private extension HomeView {
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.favorite(.map, map.name, map.isFavorite))
 
         } catch {
-
+            modelContext.rollback()
             print(
                 "❌ Failed to update favorite: \(error)"
             )
@@ -1431,21 +1351,26 @@ private extension HomeView {
             return
         }
 
-        recentItems.removeMap(
-            map.id
-        )
+        let children = map.places.map(\.id)
+        let thumbnail = map.localThumbnail
+        let mapID = map.id
 
+        let deletedName = map.name
         modelContext.delete(map)
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.deleted(.map, deletedName))
+            recentItems.removeMap(mapID)
+            for id in children { recentItems.removePlace(id) }
+            if let thumbnail { try? FileManager.default.removeItem(at: thumbnail) }
 
             print(
-                "🗑️ Deleted map: \(map.name)"
+                "🗑️ Deleted map: \(mapID)"
             )
 
         } catch {
+            modelContext.rollback()
 
             print(
                 "❌ Failed to delete map: \(error)"
@@ -1453,56 +1378,6 @@ private extension HomeView {
         }
 
         mapToDelete = nil
-    }
-}
-
-// MARK: - Sample Data
-
-private extension HomeView {
-
-    @MainActor
-    func createSampleDataIfNeeded() {
-
-        guard maps.isEmpty else {
-            return
-        }
-
-        let sampleMaps = SampleData.maps()
-
-        for map in sampleMaps {
-
-            modelContext.insert(map)
-
-            for place in map.places {
-
-                modelContext.insert(place)
-            }
-
-            for route in map.routes {
-
-                modelContext.insert(route)
-
-                for point in route.points {
-
-                    modelContext.insert(point)
-                }
-            }
-        }
-
-        do {
-
-            try modelContext.save()
-
-            print(
-                "✅ Sample maps, places and routes created."
-            )
-
-        } catch {
-
-            print(
-                "❌ Failed to create sample data: \(error)"
-            )
-        }
     }
 }
 

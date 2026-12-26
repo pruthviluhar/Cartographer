@@ -10,6 +10,7 @@ import SwiftData
 import MapKit
 
 struct RouteDetailView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Input
 
@@ -32,6 +33,12 @@ struct RouteDetailView: View {
     @State private var showDeleteAlert = false
     @State private var showMap = false
     @State private var showEditRoute = false
+    @State private var driving = false
+    @State private var directions: RouteCalculationResult?
+    @State private var requestFailed = false
+    @State private var retry = 0
+    @Environment(\.openURL) private var openURL
+    @State private var navigationFailed = false
 
     // MARK: - Computed Properties
 
@@ -112,7 +119,20 @@ struct RouteDetailView: View {
 
                 routeHeader
 
+                Picker("Travel mode", selection: $driving) {
+                    Label("Walk", systemImage: "figure.walk").tag(false)
+                    Label("Drive", systemImage: "car.fill").tag(true)
+                }.pickerStyle(.segmented).padding(.horizontal)
                 routeMap
+                if let directions {
+                    fullDirections(directions)
+                } else if requestFailed {
+                    Text("Directions unavailable. Showing straight lines between points and a rough walking estimate.")
+                        .font(.callout).padding(.horizontal)
+                    Button("Retry directions") { retry += 1 }
+                } else {
+                    ProgressView("Getting directions…")
+                }
 
                 // MARK: Navigation
 
@@ -148,6 +168,7 @@ struct RouteDetailView: View {
             .inline
         )
         .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
 
             ToolbarItem(
                 placement: .topBarTrailing
@@ -170,6 +191,23 @@ struct RouteDetailView: View {
                     )
                 }
             }
+        }
+
+        .task(id: [driving ? 1.0 : 0.0, Double(retry)] + coordinates.flatMap { [$0.latitude, $0.longitude] }) {
+            directions = nil
+            requestFailed = false
+            do {
+                let result = try await DirectionsService().calculateRoute(through: coordinates, transportType: driving ? .automobile : .walking)
+                try Task.checkCancellation()
+                directions = result
+                let rect = result.routes.reduce(MKMapRect.null) { $0.union($1.polyline.boundingMapRect) }
+                if !rect.isNull { position = .rect(rect.insetBy(dx: -max(100, rect.width * 0.15), dy: -max(100, rect.height * 0.15))) }
+            } catch { if !Task.isCancelled { requestFailed = true } }
+        }
+        .alert("Couldn’t open Apple Maps", isPresented: $navigationFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You can still review the directions in Cartographer.")
         }
 
         // MARK: Edit Sheet
@@ -358,11 +396,15 @@ private extension RouteDetailView {
                 position: $position
             ) {
 
-                UserAnnotation()
+                if preferences.showUser { UserAnnotation() }
 
                 // MARK: Route Line
 
-                if coordinates.count >= 2 {
+                if let directions {
+                    ForEach(Array(directions.routes.enumerated()), id: \.offset) { _, leg in
+                        MapPolyline(leg.polyline).stroke(CartographerTheme.primary, lineWidth: 5)
+                    }
+                } else if coordinates.count >= 2 {
 
                     MapPolyline(
                         coordinates:
@@ -408,29 +450,14 @@ private extension RouteDetailView {
                     }
                 }
             }
-            .mapStyle(
-
-                colorScheme == .dark
-
-                ? .standard(
-                    elevation:
-                        .realistic,
-                    pointsOfInterest:
-                        .excludingAll
-                )
-
-                : .standard(
-                    elevation:
-                        .realistic
-                )
-            )
+            .mapStyle(preferences.mapStyle)
             .mapControls {
 
-                MapCompass()
+                if preferences.compass { MapCompass() }
 
                 MapScaleView()
 
-                MapUserLocationButton()
+                if preferences.showUser { MapUserLocationButton() }
             }
             .frame(
                 height: 360
@@ -739,6 +766,61 @@ private extension RouteDetailView {
 }
 
 
+// MARK: - Directions
+
+private extension RouteDetailView {
+    func fullDirections(_ result: RouteCalculationResult) -> some View {
+        DisclosureGroup {
+            let formatter = MKDistanceFormatter()
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Start", systemImage: "location.fill")
+                    .foregroundStyle(.green)
+                ForEach(Array(result.routes.enumerated()), id: \.offset) { index, leg in
+                    let steps = leg.steps.filter {
+                        !$0.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    if steps.isEmpty {
+                        Text("Turn instructions unavailable for this part of the route.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(step.instructions)
+                            if step.distance > 0 {
+                                Text(formatter.string(fromDistance: step.distance))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if index < result.routes.count - 1 {
+                        Label("Intermediate stop", systemImage: "mappin.circle.fill")
+                            .foregroundStyle(CartographerTheme.primary)
+                    }
+                }
+                Label("End", systemImage: "flag.fill")
+                    .foregroundStyle(.red)
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Directions: Start to End", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                    .font(.headline)
+                Text("\(result.distanceText) • \(result.travelTimeText)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .tint(CartographerTheme.primary)
+        .padding(16)
+        .background(CartographerTheme.cardBackground, in: RoundedRectangle(cornerRadius: 20))
+        .padding(.horizontal)
+    }
+}
+
 // MARK: - Navigation
 
 private extension RouteDetailView {
@@ -795,7 +877,7 @@ private extension RouteDetailView {
                     )
 
                     Text(
-                        "Get walking directions to the destination"
+                        driving ? "Driving directions in Apple Maps" : "Walking directions in Apple Maps"
                     )
                     .font(
                         .caption
@@ -862,79 +944,28 @@ private extension RouteDetailView {
     // MARK: Start Navigation
 
     func startNavigation() {
+        let stops = coordinates
+        guard stops.count >= 2, let start = stops.first, let end = stops.last else { return }
 
-        guard
-            let startPoint =
-                sortedPoints.first,
-            let endPoint =
-                sortedPoints.last,
-            sortedPoints.count >= 2
-        else {
-
-            return
+        func location(_ name: String, _ point: CLLocationCoordinate2D) -> URLQueryItem {
+            URLQueryItem(name: name, value: "\(point.latitude),\(point.longitude)")
         }
 
-        let startCoordinate =
-            CLLocationCoordinate2D(
-                latitude:
-                    startPoint.latitude,
-                longitude:
-                    startPoint.longitude
-            )
-
-        let endCoordinate =
-            CLLocationCoordinate2D(
-                latitude:
-                    endPoint.latitude,
-                longitude:
-                    endPoint.longitude
-            )
-
-        let startItem =
-            MKMapItem(
-                location:
-                    CLLocation(
-                        latitude:
-                            startCoordinate.latitude,
-                        longitude:
-                            startCoordinate.longitude
-                    ),
-                address: nil
-            )
-
-        let endItem =
-            MKMapItem(
-                location:
-                    CLLocation(
-                        latitude:
-                            endCoordinate.latitude,
-                        longitude:
-                            endCoordinate.longitude
-                    ),
-                address: nil
-            )
-
-        endItem.name =
-            route.name
-
-        startItem.name =
-            "Start"
-
-        let launchOptions:
-            [String: Any] = [
-
-                MKLaunchOptionsDirectionsModeKey:
-                    MKLaunchOptionsDirectionsModeWalking
-            ]
-
-        MKMapItem.openMaps(
-            with: [
-                startItem,
-                endItem
-            ],
-            launchOptions:
-                launchOptions
-        )
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "maps.apple.com"
+        url.path = "/directions"
+        var items = [location("source", start), location("destination", end)]
+        items.append(contentsOf: stops.dropFirst().dropLast().map { location("waypoint", $0) })
+        items.append(URLQueryItem(name: "mode", value: driving ? "driving" : "walking"))
+        url.queryItems = items
+        guard let link = url.url else {
+            navigationFailed = true
+            return
+        }
+        openURL(link) { accepted in
+            if !accepted { navigationFailed = true }
+        }
     }
 }
 
@@ -1077,16 +1108,16 @@ private extension RouteDetailView {
                     title:
                         "Distance",
                     value:
-                        distanceText
+                        directions?.distanceText ?? distanceText
                 )
 
                 statCard(
                     icon:
                         "clock",
                     title:
-                        "Walking Time",
+                        directions == nil ? "Est. walk" : (driving ? "Drive" : "Walk"),
                     value:
-                        timeText
+                        directions?.travelTimeText ?? timeText
                 )
 
                 statCard(
@@ -1552,27 +1583,10 @@ private extension RouteDetailView {
     @MainActor
     func deleteRoute() {
 
-        if let map = route.map {
-
-            map.routeCount =
-                max(
-                    0,
-                    map.routeCount - 1
-                )
-        }
-
-        modelContext.delete(
-            route
-        )
-
         do {
-
-            try modelContext.save()
-
+            try modelContext.deleteRouteReporting(route)
             dismiss()
-
         } catch {
-
             print(
                 "❌ Failed to delete route: \(error.localizedDescription)"
             )

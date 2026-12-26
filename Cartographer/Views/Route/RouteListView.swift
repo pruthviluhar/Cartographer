@@ -84,9 +84,9 @@ struct RouteListView: View {
             item: $selectedRoute
         ) { route in
 
-            RouteDetailView(
-                route: route
-            )
+            NavigationStack {
+                RouteDetailView(route: route)
+            }
         }
     }
 }
@@ -377,89 +377,35 @@ private extension RouteListView {
 
     var routeList: some View {
 
-        ScrollView(
-            .vertical,
-            showsIndicators: false
-        ) {
-
-            LazyVStack(
-                spacing: 14
-            ) {
-
-                // MARK: Screen Title
-
-                VStack(
-                    alignment: .leading,
-                    spacing: 5
-                ) {
-
-                    Text("Routes")
-                        .font(
-                            .system(
-                                size: 34,
-                                weight: .bold
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.textPrimary
-                        )
-
-                    Text(
-                        "\(routes.count) " +
-                        (routes.count == 1
-                         ? "route"
-                         : "routes")
-                    )
-                    .font(
-                        .system(
-                            size: 15,
-                            weight: .medium
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-                }
-                .frame(
-                    maxWidth: .infinity,
-                    alignment: .leading
-                )
-                .padding(
-                    .top,
-                    8
-                )
-
-                // MARK: Route Cards
-
-                ForEach(
-                    routes
-                ) { route in
-
-                    Button {
-
-                        selectedRoute = route
-
-                    } label: {
-
-                        routeCard(
-                            route
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // Bottom spacing
-
-                Color.clear
-                    .frame(
-                        height: 20
-                    )
+        let items = routes
+        return List {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Routes")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(CartographerTheme.textPrimary)
+                Text("\(items.count) " + (items.count == 1 ? "route" : "routes"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CartographerTheme.textSecondary)
             }
-            .padding(
-                .horizontal,
-                20
-            )
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+
+            ForEach(items) { route in
+                Button {
+                    selectedRoute = route
+                } label: {
+                    routeCard(route)
+                }
+                .buttonStyle(.plain)
+                .modifier(RouteDeleteSwipe(route: route))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
+            }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
     }
 
     func routeCard(
@@ -628,6 +574,39 @@ private extension RouteListView {
             format: "%.1f km",
             distance / 1000
         )
+    }
+}
+
+struct RouteDeleteSwipe: ViewModifier {
+    let route: RouteModel
+    @Environment(\.modelContext) private var context
+    @State private var confirming = false
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                // Keep the row visible until the user confirms the destructive action.
+                Button {
+                    confirming = true
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .tint(.red)
+            }
+            .alert("Delete Route?", isPresented: $confirming) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    do {
+                        try context.deleteRouteReporting(route)
+                    } catch {
+                        failed = true
+                    }
+                }
+            } message: {
+                Text("“\(route.name)” and all its points will be permanently deleted.")
+            }
+            .alert("Couldn’t delete the route. Please try again.", isPresented: $failed) {}
     }
 }
 

@@ -11,6 +11,7 @@ import CoreLocation
 import Combine
 
 struct RouteNavigationView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Input
 
@@ -453,7 +454,7 @@ private extension RouteNavigationView {
 
             // User
 
-            UserAnnotation()
+            if preferences.showUser { UserAnnotation() }
 
             // Route
 
@@ -504,22 +505,10 @@ private extension RouteNavigationView {
                 }
             }
         }
-        .mapStyle(
-            colorScheme == .dark
-            ? .standard(
-                elevation:
-                    .realistic,
-                pointsOfInterest:
-                    .excludingAll
-            )
-            : .standard(
-                elevation:
-                    .realistic
-            )
-        )
+        .mapStyle(preferences.mapStyle)
         .mapControls {
 
-            MapCompass()
+            if preferences.compass { MapCompass() }
 
             MapScaleView()
         }

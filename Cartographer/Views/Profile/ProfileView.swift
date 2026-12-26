@@ -9,6 +9,7 @@ import SwiftUI
 import SwiftData
 
 struct ProfileView: View {
+    @EnvironmentObject private var auth: AuthenticationViewModel
 
     // MARK: - SwiftData
 
@@ -25,8 +26,9 @@ struct ProfileView: View {
 
     @State private var selectedMap: MapModel?
     @State private var showAbout = false
-    @State private var showAllMaps = false
+    @State private var editingProfile = false
     @State private var showSettings = false
+    @State private var confirmSignOut = false
 
     var body: some View {
 
@@ -46,6 +48,9 @@ struct ProfileView: View {
 
                 aboutSection
 
+                signOutButton
+
+                if let message = auth.errorMessage { Text(message).foregroundStyle(.red) }
                 versionSection
             }
             .padding(.horizontal, 20)
@@ -82,10 +87,8 @@ struct ProfileView: View {
             }
         }
 
-        // MARK: - All Maps Sheet
-
-        .sheet(isPresented: $showAllMaps) {
-            allMapsSheet
+        .sheet(isPresented: $editingProfile) {
+            ProfileEditor(auth: auth)
         }
     }
 }
@@ -96,60 +99,34 @@ private extension ProfileView {
 
     var profileHeader: some View {
 
-        VStack(spacing: 14) {
-
-            // Profile Image
-
-            ZStack {
-
-                Circle()
-                    .fill(
-                        CartographerTheme.primaryGradient
-                    )
-                    .frame(
-                        width: 96,
-                        height: 96
-                    )
-
-                Image("ProfilePhoto")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(
-                        width: 88,
-                        height: 88
-                    )
-                    .clipShape(Circle())
-                    .overlay {
-
-                        Circle()
-                            .stroke(
-                                .white.opacity(0.9),
-                                lineWidth: 3
-                            )
+        Button { editingProfile = true } label: {
+            VStack(spacing: 10) {
+                ProfileAvatar(emoji: auth.profileEmoji, photo: auth.profilePhoto, size: 96)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(CartographerTheme.primary, in: Circle())
+                            .overlay(Circle().stroke(CartographerTheme.background, lineWidth: 3))
                     }
+                VStack(spacing: 4) {
+                    Text(auth.displayName)
+                        .font(.title2.bold())
+                        .foregroundStyle(CartographerTheme.textPrimary)
+                    if !auth.profileBio.isEmpty {
+                        Text(auth.profileBio)
+                            .font(.subheadline)
+                            .foregroundStyle(CartographerTheme.textSecondary)
+                    }
+                }
+                .multilineTextAlignment(.center)
             }
-
-            VStack(spacing: 4) {
-
-                Text("Pruthvi")
-                    .font(
-                        .system(
-                            size: 25,
-                            weight: .bold
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-
-                Text("Map enthusiast & explorer")
-                    .font(.system(size: 14))
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .accessibilityHint("Edit profile picture, name and bio")
         .padding(.top, 4)
     }
 }
@@ -265,42 +242,31 @@ private extension ProfileView {
 
             VStack(spacing: 0) {
 
-                Button {
-
-                    showAllMaps = true
-
+                NavigationLink {
+                    AllMapsView()
                 } label: {
-
-                    profileNavigationRow(
-                        icon: "map.fill",
-                        title: "All Maps",
-                        value: maps.count
-                    )
+                    profileNavigationRow(icon: "map.fill", title: "All Maps", value: maps.count)
                 }
-                .buttonStyle(.plain)
 
-                Divider()
-                    .padding(.leading, 62)
+                Divider().padding(.leading, 62)
 
-                profileNavigationRow(
-                    icon: "mappin.circle.fill",
-                    title: "Saved Places",
-                    value: places.count
-                )
+                NavigationLink {
+                    SavedPlacesView()
+                } label: {
+                    profileNavigationRow(icon: "mappin.circle.fill", title: "Saved Places", value: places.count)
+                }
 
-                Divider()
-                    .padding(.leading, 62)
+                Divider().padding(.leading, 62)
 
-                profileNavigationRow(
-                    icon: "point.topleft.down.to.point.bottomright.curvepath",
-                    title: "Saved Routes",
-                    value: routes.count
-                )
+                NavigationLink {
+                    SavedRoutesView()
+                } label: {
+                    profileNavigationRow(icon: "point.topleft.down.to.point.bottomright.curvepath",
+                                         title: "Saved Routes", value: routes.count)
+                }
             }
-            .background {
-
-                roundedCard
-            }
+            .buttonStyle(.plain)
+            .background { roundedCard }
         }
     }
 }
@@ -440,69 +406,40 @@ private extension ProfileView {
                     )
                 }
                 .buttonStyle(.plain)
-            }
-            .background {
 
-                roundedCard
             }
+            .background { roundedCard }
         }
     }
 
-    func profileActionRow(
-        icon: String,
-        title: String
-    ) -> some View {
+    var signOutButton: some View {
+        Button(role: .destructive) { confirmSignOut = true } label: {
+            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(CartographerTheme.destructive)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(CartographerTheme.destructive.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .confirmationDialog("Sign out of Cartographer?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { auth.signOut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your maps will stay on this device. Sign back in to see them.")
+        }
+    }
 
+    func profileActionRow(icon: String, title: String) -> some View {
         HStack(spacing: 14) {
-
-            Image(systemName: icon)
-                .font(
-                    .system(
-                        size: 16,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.primary
-                )
-                .frame(
-                    width: 32,
-                    height: 32
-                )
-                .background {
-
-                    RoundedRectangle(
-                        cornerRadius: 9,
-                        style: .continuous
-                    )
-                    .fill(
-                        CartographerTheme.primary.opacity(0.10)
-                    )
-                }
-
+            profileIcon(icon)
             Text(title)
-                .font(
-                    .system(
-                        size: 16,
-                        weight: .medium
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(CartographerTheme.textPrimary)
             Spacer()
-
             Image(systemName: "chevron.right")
-                .font(
-                    .system(
-                        size: 12,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textSecondary
-                )
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(CartographerTheme.textSecondary)
         }
         .padding(.horizontal, 16)
         .frame(height: 58)
@@ -714,7 +651,9 @@ private extension ProfileView {
 
                 ZStack {
 
-                    if !map.thumbnailName.isEmpty {
+                    if let url = map.localThumbnail, let photo = UIImage(contentsOfFile: url.path) {
+                        Image(uiImage: photo).resizable().scaledToFill()
+                    } else if !map.thumbnailName.isEmpty {
 
                         Image(map.thumbnailName)
                             .resizable()
@@ -1027,59 +966,6 @@ private extension ProfileView {
                 )
         }
         .font(.system(size: 14))
-    }
-}
-
-// MARK: - All Maps Sheet
-
-private extension ProfileView {
-
-    var allMapsSheet: some View {
-
-        NavigationStack {
-
-            ScrollView {
-
-                LazyVStack(spacing: 12) {
-
-                    if maps.isEmpty {
-
-                        emptyCollectionCard(
-                            icon: "map",
-                            title: "No Maps Yet",
-                            message: "Create your first map to see it here."
-                        )
-
-                    } else {
-
-                        ForEach(maps) { map in
-
-                            mapRow(map)
-                        }
-                    }
-                }
-                .padding(20)
-            }
-            .background(
-                CartographerTheme.background
-                    .ignoresSafeArea()
-            )
-            .navigationTitle("All Maps")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-
-                ToolbarItem(
-                    placement: .topBarTrailing
-                ) {
-
-                    Button("Done") {
-
-                        showAllMaps = false
-                    }
-                }
-            }
-        }
-        .presentationDragIndicator(.visible)
     }
 }
 

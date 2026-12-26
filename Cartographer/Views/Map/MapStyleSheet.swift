@@ -321,7 +321,7 @@ struct MapStylePreview: View {
             height: 330
         )
 
-        options.scale = UIScreen.main.scale
+        options.scale = 2
 
         // MARK: Map Type
 

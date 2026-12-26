@@ -11,6 +11,7 @@ import MapKit
 import UIKit
 
 struct PlaceDetailView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Place
 
@@ -62,7 +63,11 @@ struct PlaceDetailView: View {
 
                         placeHeader
 
+                        PlaceExtras(place: place)
+
                         actionButtons
+
+                        PlaceReminderButton(place: place)
 
                         informationSection
 
@@ -159,6 +164,7 @@ private extension PlaceDetailView {
             position: $cameraPosition
         ) {
 
+            if preferences.showUser { UserAnnotation() }
             Annotation(
                 place.name,
                 coordinate: CLLocationCoordinate2D(
@@ -170,11 +176,8 @@ private extension PlaceDetailView {
                 placeMarker
             }
         }
-        .mapStyle(
-            .standard(
-                elevation: .realistic
-            )
-        )
+        .mapStyle(preferences.mapStyle)
+        .mapControls { if preferences.compass { MapCompass() } }
         .frame(
             height: 310
         )
@@ -247,65 +250,11 @@ private extension PlaceDetailView {
 private extension PlaceDetailView {
 
     var placeMarker: some View {
-
-        VStack(
-            spacing: 0
-        ) {
-
-            ZStack {
-
-                Circle()
-                    .fill(
-                        CartographerTheme.primary
-                    )
-                    .frame(
-                        width: 52,
-                        height: 52
-                    )
-                    .shadow(
-                        color:
-                            CartographerTheme.primary
-                            .opacity(0.35),
-                        radius: 10,
-                        y: 5
-                    )
-
-                Image(
-                    systemName:
-                        categoryIcon(
-                            for: place.category
-                        )
-                )
-                .font(
-                    .system(
-                        size: 22,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(.white)
-            }
-
-            Image(
-                systemName: "triangle.fill"
-            )
-            .font(
-                .system(size: 11)
-            )
-            .foregroundStyle(
-                CartographerTheme.primary
-            )
-            .rotationEffect(
-                .degrees(180)
-            )
-            .offset(y: -3)
-        }
+        Image(systemName: place.symbol).font(.title2.bold()).foregroundStyle(.white)
+            .frame(width: 52, height: 52)
+            .background(Color(uiColor: PinDraft.color(place.tintName)), in: Circle())
+            .overlay(Circle().stroke(.white, lineWidth: 3)).shadow(radius: 4)
     }
-}
-
-
-// MARK: - Top Navigation
-
-private extension PlaceDetailView {
 
     var topNavigation: some View {
 
@@ -1163,10 +1112,10 @@ private extension PlaceDetailView {
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.favorite(.place, place.name, place.isFavorite))
 
         } catch {
-
+            modelContext.rollback()
             print(
                 "❌ Failed to update favorite: \(error)"
             )
@@ -1176,6 +1125,7 @@ private extension PlaceDetailView {
 
     @MainActor
     func deletePlace() {
+        let id = place.id
 
         if let map = place.map {
 
@@ -1186,18 +1136,19 @@ private extension PlaceDetailView {
                 )
         }
 
+        let deletedName = place.name
         modelContext.delete(
             place
         )
 
         do {
 
-            try modelContext.save()
-
+            try modelContext.saveReporting(.deleted(.place, deletedName))
+            RecentItemsManager.shared.removePlace(id)
             dismiss()
 
         } catch {
-
+            modelContext.rollback()
             print(
                 "❌ Failed to delete place: \(error)"
             )

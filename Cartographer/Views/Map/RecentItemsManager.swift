@@ -37,7 +37,13 @@ final class RecentItemsManager: ObservableObject {
 
     // MARK: - Configuration
 
-    private let storageKey = "Cartographer.RecentItems"
+    private var storageKey = "Cartographer.Preview"
+
+    func selectAccount(_ key: String) {
+        storageKey = "Cartographer.RecentItems." + key
+        items = []
+        load()
+    }
 
     private let maximumItems = 10
 

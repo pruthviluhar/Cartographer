@@ -7,7 +7,7 @@
 
 import SwiftUI
 import SwiftData
-import UserNotifications
+import CoreLocation
 import UIKit
 
 struct SettingsView: View {
@@ -36,14 +36,7 @@ struct SettingsView: View {
     @AppStorage("hapticsEnabled")
     private var hapticsEnabled = true
 
-    @AppStorage("notificationsEnabled")
-    private var notificationsEnabled = true
-
-    @AppStorage("placeReminders")
-    private var placeReminders = true
-
-    @AppStorage("mapUpdates")
-    private var mapUpdates = true
+    @State private var alerts = LibraryAlerts.shared
 
     @AppStorage("defaultMapStyle")
     private var defaultMapStyle = "standard"
@@ -60,12 +53,12 @@ struct SettingsView: View {
     // MARK: - State
 
     @State private var showClearDataAlert = false
-    @State private var showAbout = false
-    @State private var showPrivacy = false
-    @State private var showTerms = false
-    @State private var showWhatsNew = false
-    @State private var showNotificationAlert = false
-    @State private var notificationMessage = ""
+    @State private var information: SettingsInformation?
+    @State private var locationManager = CLLocationManager()
+    @Environment(\.scenePhase) private var phase
+    @State private var managingReminders = false
+    @State private var managingNotifications = false
+    @State private var clearError = false
 
     // MARK: - Body
 
@@ -79,6 +72,10 @@ struct SettingsView: View {
             ) {
 
                 appearanceSection
+
+                settingsSection(title: "App Icon", icon: "app.badge") {
+                    AppIconPicker()
+                }
 
                 notificationSection
 
@@ -101,28 +98,16 @@ struct SettingsView: View {
                 .ignoresSafeArea()
         )
         .navigationTitle("Settings")
+        .onChange(of: phase, initial: true) { _, value in
+            if value == .active { refreshLocationPermission() }
+        }
+        .onChange(of: showUserLocation) { _, enabled in
+            if enabled { locationManager.requestWhenInUseAuthorization() }
+        }
         .navigationBarTitleDisplayMode(.large)
 
-        .sheet(isPresented: $showAbout) {
-            aboutSheet
-        }
-
-        .sheet(isPresented: $showPrivacy) {
-            informationSheet(
-                title: "Privacy Policy",
-                text: privacyText
-            )
-        }
-
-        .sheet(isPresented: $showTerms) {
-            informationSheet(
-                title: "Terms & Conditions",
-                text: termsText
-            )
-        }
-
-        .sheet(isPresented: $showWhatsNew) {
-            whatsNewSheet
+        .sheet(item: $information) { topic in
+            SettingsInformationSheet(topic: topic)
         }
 
         .alert(
@@ -145,21 +130,19 @@ struct SettingsView: View {
         } message: {
 
             Text(
-                "This will permanently delete all maps, places, routes and route points from Cartographer."
+                "This permanently removes this account’s maps, photos, places, routes and recent items from this device."
             )
         }
 
-        .alert(
-            "Notifications",
-            isPresented: $showNotificationAlert
-        ) {
-
-            Button("OK", role: .cancel) {}
-
-        } message: {
-
-            Text(notificationMessage)
-        }
+        .alert("Could not clear all data. Please try again.", isPresented: $clearError) {}
+        .alert("Notifications", isPresented: Binding(
+            get: { alerts.issue != nil && !managingReminders }, set: { if !$0 { alerts.issue = nil } }
+        )) {
+            if alerts.denied { Button("Open Settings") { openNotificationSettings() } }
+            Button("OK", role: .cancel) { alerts.issue = nil }
+        } message: { Text(alerts.issue ?? "") }
+        .navigationDestination(isPresented: $managingNotifications) { ManageNotificationsView() }
+        .navigationDestination(isPresented: $managingReminders) { PlaceRemindersView() }
     }
 }
 
@@ -241,102 +224,44 @@ private extension SettingsView {
 private extension SettingsView {
 
     var notificationSection: some View {
-
-        settingsSection(
-            title: "Notifications",
-            icon: "bell.fill"
-        ) {
-
-            VStack(spacing: 0) {
-
-                toggleRow(
-                    icon: "bell",
-                    title: "Notifications",
-                    subtitle: "Allow Cartographer to send notifications",
-                    isOn: $notificationsEnabled
-                ) {
-                    handleNotificationChange()
-                }
-
-                divider
-
-                toggleRow(
-                    icon: "mappin.and.ellipse",
-                    title: "Place Reminders",
-                    subtitle: "Receive reminders about saved places",
-                    isOn: $placeReminders
-                ) {
-
-                    if placeReminders {
-                        requestNotificationPermissionIfNeeded()
-                    }
-                }
-
-                divider
-
-                toggleRow(
-                    icon: "arrow.triangle.2.circlepath",
-                    title: "Map Updates",
-                    subtitle: "Receive updates related to your maps",
-                    isOn: $mapUpdates
-                ) {
-
-                    if mapUpdates {
-                        requestNotificationPermissionIfNeeded()
-                    }
-                }
+        settingsSection(title: "Notifications", icon: "bell.fill") {
+            toggleRow(icon: "bell", title: "Notifications",
+                      subtitle: alerts.denied ? "Disabled in iOS Settings" : "Allow alerts for this account",
+                      isOn: Binding(get: { alerts.enabled }, set: alerts.setEnabled))
+                .disabled(alerts.requesting)
+            if alerts.denied {
+                Button("Open Notification Settings") { openNotificationSettings() }
+                    .padding(.vertical, 10)
             }
+            divider
+            actionRow(icon: "slider.horizontal.3", title: "Manage Notifications") {
+                managingNotifications = true
+            }
+            divider
+            Group {
+                toggleRow(icon: "mappin.and.ellipse", title: "Place Reminders",
+                          subtitle: "Set a date and time for a saved place",
+                          isOn: Binding(get: { alerts.enabled && alerts.reminders }, set: alerts.setReminders))
+                if alerts.enabled && alerts.reminders {
+                    divider
+                    actionRow(icon: "calendar.badge.clock", title: "Manage Reminders") {
+                        managingReminders = true
+                    }
+                }
+                divider
+                toggleRow(icon: "arrow.triangle.2.circlepath", title: "Map Updates",
+                          subtitle: "Get alerts when maps, places or routes change",
+                          isOn: Binding(get: { alerts.enabled && alerts.updates }, set: alerts.setUpdates))
+            }
+            .disabled(!alerts.enabled || alerts.requesting)
+            .opacity(alerts.enabled ? 1 : 0.55)
         }
     }
 
-    func handleNotificationChange() {
-
-        if notificationsEnabled {
-
-            requestNotificationPermissionIfNeeded()
-
-        } else {
-
-            notificationMessage =
-                "Notifications are disabled in Cartographer. You can enable them again anytime from Settings."
-
-            showNotificationAlert = true
+    func openNotificationSettings() {
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+            UIApplication.shared.open(url)
         }
-    }
-
-    func requestNotificationPermissionIfNeeded() {
-
-        UNUserNotificationCenter.current()
-            .requestAuthorization(
-                options: [.alert, .badge, .sound]
-            ) { granted, error in
-
-                DispatchQueue.main.async {
-
-                    if let error {
-
-                        print(
-                            "Notification permission error: \(error.localizedDescription)"
-                        )
-
-                        return
-                    }
-
-                    if granted {
-
-                        print(
-                            "✅ Notification permission granted."
-                        )
-
-                    } else {
-
-                        notificationMessage =
-                            "Notification permission was denied. You can enable it from the iPhone Settings app."
-
-                        showNotificationAlert = true
-                    }
-                }
-            }
     }
 }
 
@@ -344,6 +269,12 @@ private extension SettingsView {
 // MARK: - Map
 
 private extension SettingsView {
+
+    func refreshLocationPermission() {
+        if [.denied, .restricted].contains(locationManager.authorizationStatus) {
+            showUserLocation = false
+        }
+    }
 
     var mapSection: some View {
 
@@ -386,6 +317,12 @@ private extension SettingsView {
                     subtitle: "Show your current location on maps",
                     isOn: $showUserLocation
                 )
+                if [.denied, .restricted].contains(locationManager.authorizationStatus) {
+                    Button("Open Location Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .padding(.vertical, 10)
+                }
 
                 divider
 
@@ -518,36 +455,28 @@ private extension SettingsView {
 
     func clearAllData() {
 
-        let routePoints =
-            (try? modelContext.fetch(
-                FetchDescriptor<RoutePointModel>()
-            )) ?? []
-
-        for point in routePoints {
-            modelContext.delete(point)
-        }
-
-        for route in routes {
-            modelContext.delete(route)
-        }
-
-        for place in places {
-            modelContext.delete(place)
-        }
-
-        for map in maps {
-            modelContext.delete(map)
-        }
-
+        let hadData = !maps.isEmpty || !places.isEmpty || !routes.isEmpty
+        let thumbnails = maps.compactMap(\.localThumbnail)
         do {
-
-            try modelContext.save()
-
+            try modelContext.transaction {
+                for point in try modelContext.fetch(FetchDescriptor<RoutePointModel>()) { modelContext.delete(point) }
+                for route in routes { modelContext.delete(route) }
+                for place in places { modelContext.delete(place) }
+                for map in maps { modelContext.delete(map) }
+            }
+            alerts.clearLibrary()
+            RecentItemsManager.shared.clearAll()
+            for url in thumbnails where FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            if hadData { alerts.report(.cleared) }
             print(
                 "✅ Cartographer: All data deleted successfully."
             )
 
         } catch {
+            modelContext.rollback()
+            clearError = true
 
             print(
                 "❌ Cartographer: Failed to clear data: \(error)"
@@ -575,7 +504,7 @@ private extension SettingsView {
                     title: "Privacy Policy"
                 ) {
 
-                    showPrivacy = true
+                    information = .privacy
                 }
 
                 divider
@@ -585,7 +514,7 @@ private extension SettingsView {
                     title: "Terms & Conditions"
                 ) {
 
-                    showTerms = true
+                    information = .terms
                 }
             }
         }
@@ -611,7 +540,7 @@ private extension SettingsView {
                     title: "About Cartographer"
                 ) {
 
-                    showAbout = true
+                    information = .about
                 }
 
                 divider
@@ -621,7 +550,7 @@ private extension SettingsView {
                     title: "What's New"
                 ) {
 
-                    showWhatsNew = true
+                    information = .whatsNew
                 }
             }
         }
@@ -655,7 +584,7 @@ private extension SettingsView {
                     CartographerTheme.textPrimary
                 )
 
-            Text("Version 1.0.0")
+            Text("Version " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"))
                 .font(
                     .system(size: 12)
                 )
@@ -836,7 +765,7 @@ private extension SettingsView {
                     .foregroundStyle(
                         CartographerTheme.textSecondary
                     )
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer()
@@ -846,6 +775,7 @@ private extension SettingsView {
                 isOn: isOn
             )
             .labelsHidden()
+            .accessibilityLabel(title)
             .tint(
                 CartographerTheme.primary
             )
@@ -967,359 +897,6 @@ private extension SettingsView {
                 CartographerTheme.divider
             )
             .frame(height: 1)
-    }
-}
-
-
-// MARK: - About Sheet
-
-private extension SettingsView {
-
-    var aboutSheet: some View {
-
-        NavigationStack {
-
-            ScrollView {
-
-                VStack(spacing: 24) {
-
-                    Image(systemName: "map.fill")
-                        .font(.system(size: 52))
-                        .foregroundStyle(
-                            CartographerTheme.primaryGradient
-                        )
-                        .padding(.top, 30)
-
-                    Text("Cartographer")
-                        .font(
-                            .system(
-                                size: 28,
-                                weight: .bold,
-                                design: .rounded
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.textPrimary
-                        )
-
-                    Text(
-                        "Your personal map annotation and route planning companion."
-                    )
-                    .font(.system(size: 15))
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-                    .multilineTextAlignment(.center)
-
-                    VStack(
-                        alignment: .leading,
-                        spacing: 14
-                    ) {
-
-                        aboutFeature(
-                            icon: "mappin.and.ellipse",
-                            title: "Save Places",
-                            text: "Save important locations directly to your maps."
-                        )
-
-                        aboutFeature(
-                            icon: "point.topleft.down.curvedto.point.bottomright.up",
-                            title: "Create Routes",
-                            text: "Build routes using custom waypoints."
-                        )
-
-                        aboutFeature(
-                            icon: "square.and.arrow.up",
-                            title: "Organize Adventures",
-                            text: "Keep your travel plans organized in one place."
-                        )
-                    }
-                    .padding(.top, 10)
-                }
-                .padding(24)
-            }
-            .background(
-                CartographerTheme.background
-                    .ignoresSafeArea()
-            )
-            .navigationTitle("About")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-
-                ToolbarItem(
-                    placement: .topBarTrailing
-                ) {
-
-                    Button("Done") {
-                        showAbout = false
-                    }
-                    .foregroundStyle(
-                        CartographerTheme.primary
-                    )
-                }
-            }
-        }
-    }
-
-    func aboutFeature(
-        icon: String,
-        title: String,
-        text: String
-    ) -> some View {
-
-        HStack(
-            alignment: .top,
-            spacing: 14
-        ) {
-
-            Image(systemName: icon)
-                .font(
-                    .system(
-                        size: 18,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.primary
-                )
-                .frame(
-                    width: 30
-                )
-
-            VStack(
-                alignment: .leading,
-                spacing: 4
-            ) {
-
-                Text(title)
-                    .font(
-                        .system(
-                            size: 15,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-
-                Text(text)
-                    .font(
-                        .system(size: 12)
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-            }
-        }
-    }
-}
-
-
-// MARK: - What's New
-
-private extension SettingsView {
-
-    var whatsNewSheet: some View {
-
-        NavigationStack {
-
-            ScrollView {
-
-                VStack(
-                    alignment: .leading,
-                    spacing: 20
-                ) {
-
-                    Text("What's New")
-                        .font(
-                            .system(
-                                size: 28,
-                                weight: .bold,
-                                design: .rounded
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.textPrimary
-                        )
-
-                    Text("Version 1.0.0")
-                        .font(
-                            .system(
-                                size: 13,
-                                weight: .semibold
-                            )
-                        )
-                        .foregroundStyle(
-                            CartographerTheme.primary
-                        )
-
-                    whatsNewItem(
-                        icon: "map.fill",
-                        title: "Custom Maps",
-                        text: "Create and organize your own maps."
-                    )
-
-                    whatsNewItem(
-                        icon: "mappin",
-                        title: "Saved Places",
-                        text: "Add locations with categories, notes and coordinates."
-                    )
-
-                    whatsNewItem(
-                        icon: "point.topleft.down.curvedto.point.bottomright.up",
-                        title: "Custom Routes",
-                        text: "Create routes with multiple waypoints."
-                    )
-
-                    whatsNewItem(
-                        icon: "slider.horizontal.3",
-                        title: "Personalized Settings",
-                        text: "Customize appearance, maps, notifications and more."
-                    )
-                }
-                .padding(24)
-            }
-            .background(
-                CartographerTheme.background
-                    .ignoresSafeArea()
-            )
-            .navigationTitle("What's New")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-
-                ToolbarItem(
-                    placement: .topBarTrailing
-                ) {
-
-                    Button("Done") {
-                        showWhatsNew = false
-                    }
-                    .foregroundStyle(
-                        CartographerTheme.primary
-                    )
-                }
-            }
-        }
-    }
-
-    func whatsNewItem(
-        icon: String,
-        title: String,
-        text: String
-    ) -> some View {
-
-        HStack(
-            alignment: .top,
-            spacing: 14
-        ) {
-
-            Image(systemName: icon)
-                .font(
-                    .system(
-                        size: 18,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.primary
-                )
-                .frame(width: 30)
-
-            VStack(
-                alignment: .leading,
-                spacing: 4
-            ) {
-
-                Text(title)
-                    .font(
-                        .system(
-                            size: 15,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-
-                Text(text)
-                    .font(.system(size: 12))
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-            }
-        }
-    }
-}
-
-
-// MARK: - Information Sheet
-
-private extension SettingsView {
-
-    func informationSheet(
-        title: String,
-        text: String
-    ) -> some View {
-
-        NavigationStack {
-
-            ScrollView {
-
-                Text(text)
-                    .font(
-                        .system(
-                            size: 14,
-                            weight: .regular
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-                    .frame(
-                        maxWidth: .infinity,
-                        alignment: .leading
-                    )
-                    .padding(24)
-            }
-            .background(
-                CartographerTheme.background
-                    .ignoresSafeArea()
-            )
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    var privacyText: String {
-
-        """
-        Cartographer stores your maps, places and routes locally on your device using SwiftData.
-
-        Location information is used to display your position and help you create map annotations and routes when those features are enabled.
-
-        Cartographer does not require an account to create and manage your local maps.
-
-        You can delete all locally stored Cartographer data at any time using Clear All Data.
-
-        Notification preferences are controlled by you and can also be changed from the iOS Settings app.
-
-        This screen is provided as an in-app privacy summary. Replace this text with your final legal privacy policy before publishing the application.
-        """
-    }
-
-    var termsText: String {
-
-        """
-        By using Cartographer, you agree to use the application responsibly.
-
-        Maps, routes and places created in Cartographer are user-generated content stored on your device.
-
-        Cartographer provides mapping and route-planning functionality for informational and planning purposes. Always verify important navigation information before relying on it in real-world situations.
-
-        Features may change as the application is updated.
-
-        This screen contains a general application summary and is not a substitute for final legal terms prepared for your published application.
-        """
     }
 }
 

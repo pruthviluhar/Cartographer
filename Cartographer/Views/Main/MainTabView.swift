@@ -9,6 +9,7 @@ import SwiftUI
 
 struct MainTabView: View {
 
+    @AppStorage("hapticsEnabled") private var haptics = true
     @State private var selectedTab = 0
 
     var body: some View {
@@ -72,6 +73,7 @@ struct MainTabView: View {
             .tag(3)
         }
         .tint(CartographerTheme.primary)
+        .sensoryFeedback(.selection, trigger: selectedTab) { _, _ in haptics }
     }
 }
 

@@ -12,6 +12,7 @@ struct WelcomeView: View {
     @Environment(AppRouter.self)
     private var router
 
+    @AppStorage("hapticsEnabled") private var haptics = true
     @State private var currentPage = 0
     @State private var appeared = false
     @State private var goingForward = true
@@ -101,7 +102,7 @@ struct WelcomeView: View {
             .gesture(swipeGesture)
         }
         .ignoresSafeArea()
-        .sensoryFeedback(.selection, trigger: currentPage)
+        .sensoryFeedback(.selection, trigger: currentPage) { _, _ in haptics }
         .onAppear {
             withAnimation(.spring(response: 0.9, dampingFraction: 0.85)) {
                 appeared = true
@@ -240,7 +241,7 @@ private extension WelcomeView {
     var actionButton: some View {
         if isLastPage {
             Button {
-                openHome()
+                openLogin()
             } label: {
                 HStack(spacing: 10) {
                     Text("Get Started")
@@ -299,7 +300,7 @@ private extension WelcomeView {
 
     func next() {
         guard currentPage < pages.count - 1 else {
-            openHome()
+            openLogin()
             return
         }
         goingForward = true
@@ -316,9 +317,9 @@ private extension WelcomeView {
         }
     }
 
-    func openHome() {
+    func openLogin() {
         withAnimation(.easeInOut(duration: 0.35)) {
-            router.showHome = true
+            router.goToLogin()
         }
     }
 

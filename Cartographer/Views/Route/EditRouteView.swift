@@ -10,6 +10,7 @@ import SwiftData
 import MapKit
 
 struct EditRouteView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Input
 
@@ -129,6 +130,7 @@ struct EditRouteView: View {
 
     // MARK: - Body
 
+    @State private var saveFailed = false
     var body: some View {
 
         NavigationStack {
@@ -166,6 +168,7 @@ struct EditRouteView: View {
             }
             .navigationTitle("Edit Route")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Unable to save the route.", isPresented: $saveFailed) {}
             .toolbar {
 
                 ToolbarItem(
@@ -285,7 +288,7 @@ private extension EditRouteView {
                 position: $cameraPosition
             ) {
 
-                UserAnnotation()
+                if preferences.showUser { UserAnnotation() }
 
                 if coordinates.count >= 2 {
 
@@ -325,18 +328,14 @@ private extension EditRouteView {
                     }
                 }
             }
-            .mapStyle(
-                .standard(
-                    elevation: .realistic
-                )
-            )
+            .mapStyle(preferences.mapStyle)
             .mapControls {
 
-                MapCompass()
+                if preferences.compass { MapCompass() }
 
                 MapScaleView()
 
-                MapUserLocationButton()
+                if preferences.showUser { MapUserLocationButton() }
             }
             .clipShape(
                 RoundedRectangle(
@@ -710,13 +709,13 @@ private extension EditRouteView {
                 infoCard(
                     icon:
                         "arrow.left.and.right",
-                    title: "Distance",
+                    title: "Direct",
                     value: distanceText
                 )
 
                 infoCard(
                     icon: "clock",
-                    title: "Walking Time",
+                    title: "Est. walk",
                     value: timeText
                 )
 
@@ -1295,11 +1294,11 @@ private extension EditRouteView {
 
         do {
 
-            try modelContext.save()
-
+            try modelContext.saveReporting(.updated(.route, route.name))
             dismiss()
-
         } catch {
+            modelContext.rollback()
+            saveFailed = true
 
             print(
                 "❌ Failed to update route: \(error.localizedDescription)"
@@ -1405,6 +1404,7 @@ private struct EditRoutePreview:
             newRoute
     }
 
+    @State private var saveFailed = false
     var body: some View {
 
         EditRouteView(

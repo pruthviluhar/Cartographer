@@ -21,6 +21,7 @@ struct CreateMapView: View {
     // MARK: - Form
 
     @State private var mapName = ""
+    @State private var saveFailed = false
     @State private var selectedThumbnail = "KedarnathTrip"
     @State private var isPinned = false
     @State private var isFavorite = false
@@ -61,6 +62,7 @@ struct CreateMapView: View {
                     ) {
 
                         Text("Create a New Map")
+                            .alert("Could not save this map. Check available storage and try again.", isPresented: $saveFailed) {}
                             .font(
                                 .system(
                                     size: 26,
@@ -693,7 +695,7 @@ private extension CreateMapView {
 
                 thumbnailName =
                     "local:\(filename)"
-            }
+            } else { saveFailed = true; return }
         }
 
 
@@ -717,73 +719,16 @@ private extension CreateMapView {
 
         do {
 
-            try modelContext.save()
-
-            print(
-                "=============================="
-            )
-
-            print(
-                "✅ MAP CREATED"
-            )
-
-            print(
-                "=============================="
-            )
-
-            print(
-                "🗺️ Name: \(newMap.name)"
-            )
-
-            print(
-                "🖼️ Thumbnail: \(newMap.thumbnailName)"
-            )
-
-            print(
-                "📍 Places: \(newMap.placeCount)"
-            )
-
-            print(
-                "🛣️ Routes: \(newMap.routeCount)"
-            )
-
-            print(
-                "📌 Pinned: \(newMap.isPinned)"
-            )
-
-            print(
-                "❤️ Favorite: \(newMap.isFavorite)"
-            )
-
-            print(
-                "=============================="
-            )
-
+            try modelContext.saveReporting(.created(.map, newMap.name))
             dismiss()
-
         } catch {
-
-            print(
-                "=============================="
-            )
-
-            print(
-                "❌ FAILED TO CREATE MAP"
-            )
-
-            print(
-                "Error: \(error)"
-            )
-
-            print(
-                "=============================="
-            )
+            let file = newMap.localThumbnail
+            modelContext.rollback()
+            if let file { try? FileManager.default.removeItem(at: file) }
+            saveFailed = true
         }
     }
 }
-
-
-// MARK: - Local Image Storage
 
 enum CreateMapLocalImageStorage {
 

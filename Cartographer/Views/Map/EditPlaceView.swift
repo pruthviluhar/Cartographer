@@ -38,6 +38,8 @@ struct EditPlaceView: View {
     @State private var showError = false
     @State private var errorMessage = ""
 
+    @State private var draft = PinDraft()
+
     // MARK: - Categories
 
     private let categories = [
@@ -57,6 +59,7 @@ struct EditPlaceView: View {
     init(place: PlaceModel) {
 
         self.place = place
+        _draft = State(initialValue: PinDraft(place))
 
         _name = State(
             initialValue: place.name
@@ -111,11 +114,14 @@ struct EditPlaceView: View {
 
                         categorySection
 
+                    PinEditor(draft: $draft)
+
                         notesSection
 
                         locationSection
 
                         saveButton
+                        .disabled(draft.loading)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
@@ -821,6 +827,7 @@ private extension EditPlaceView {
 
     @MainActor
     func savePlace() {
+        guard !draft.loading else { return }
 
         let cleanedName =
             name.trimmingCharacters(
@@ -875,7 +882,10 @@ private extension EditPlaceView {
             return
         }
 
-        // Update existing object
+        draft.apply(to: place)
+        if abs(place.latitude - latitudeValue) > 0.000001 || abs(place.longitude - longitudeValue) > 0.000001 {
+            place.address = nil
+        }
 
         place.name =
             cleanedName
@@ -896,11 +906,12 @@ private extension EditPlaceView {
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.updated(.place, place.name))
 
             dismiss()
 
         } catch {
+            modelContext.rollback()
 
             errorMessage =
                 "Unable to save changes.\n\n\(error.localizedDescription)"
@@ -994,6 +1005,7 @@ private extension EditPlaceView {
 // MARK: - Location Picker
 
 struct LocationPickerView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Environment
 
@@ -1069,7 +1081,7 @@ struct LocationPickerView: View {
                     position: $position
                 ) {
 
-                    UserAnnotation()
+                    if preferences.showUser { UserAnnotation() }
 
                     if let coordinate =
                         selectedCoordinate {
@@ -1084,11 +1096,8 @@ struct LocationPickerView: View {
                         }
                     }
                 }
-                .mapStyle(
-                    .standard(
-                        elevation: .realistic
-                    )
-                )
+                .mapStyle(preferences.mapStyle)
+                .mapControls { if preferences.compass { MapCompass() } }
                 .ignoresSafeArea(
                     edges: .bottom
                 )

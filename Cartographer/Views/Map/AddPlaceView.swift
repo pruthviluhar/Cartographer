@@ -15,6 +15,7 @@ struct AddPlaceView: View {
 
     let coordinate: CLLocationCoordinate2D
     let map: MapModel
+    var suggestedName = ""
 
     // MARK: - Environment
 
@@ -40,6 +41,8 @@ struct AddPlaceView: View {
         case name
         case notes
     }
+
+    @State private var draft = PinDraft()
 
     // MARK: - Categories
 
@@ -80,11 +83,14 @@ struct AddPlaceView: View {
 
                     categorySection
 
+                    PinEditor(draft: $draft)
+
                     locationSection
 
                     notesSection
 
                     saveButton
+                        .disabled(draft.loading)
                         .padding(.top, 2)
 
                     Color.clear
@@ -98,6 +104,7 @@ struct AddPlaceView: View {
                 .interactively
             )
         }
+        .onAppear { if placeName.isEmpty { placeName = suggestedName } }
         .navigationBarHidden(true)
         .alert(
             "Unable to Save",
@@ -844,6 +851,7 @@ private extension AddPlaceView {
 
     @MainActor
     func savePlace() {
+        guard !draft.loading else { return }
 
         let cleanedName =
             placeName.trimmingCharacters(
@@ -870,13 +878,14 @@ private extension AddPlaceView {
             map: map
         )
 
+        draft.apply(to: place)
         modelContext.insert(place)
 
         map.placeCount += 1
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.created(.place, place.name))
 
             isSaving = false
 
@@ -887,6 +896,7 @@ private extension AddPlaceView {
             dismiss()
 
         } catch {
+            modelContext.rollback()
 
             isSaving = false
 

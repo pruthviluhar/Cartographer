@@ -35,7 +35,6 @@ struct AllMapsView: View {
     @State private var showDeleteAlert = false
     @State private var mapToDelete: MapModel?
 
-    @State private var showSortMenu = false
     @State private var sortOption: SortOption = .name
 
     // MARK: - Sort Options
@@ -120,9 +119,6 @@ struct AllMapsView: View {
                     spacing: 18
                 ) {
 
-                    header
-
-                    searchBar
 
                     if maps.isEmpty {
 
@@ -161,6 +157,22 @@ struct AllMapsView: View {
             addButton
                 .padding(.trailing, 20)
                 .padding(.bottom, 20)
+        }
+
+        .navigationTitle("All Maps")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search maps")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Sort maps", systemImage: "arrow.up.arrow.down") {
+                    Picker("Sort maps", selection: $sortOption) {
+                        ForEach(SortOption.allCases) { option in
+                            Label(option.rawValue, systemImage: option.icon).tag(option)
+                        }
+                    }
+                }
+            }
         }
 
         // MARK: Create Map
@@ -219,184 +231,6 @@ struct AllMapsView: View {
     }
 }
 
-// MARK: - Header
-
-private extension AllMapsView {
-
-    var header: some View {
-
-        HStack {
-
-            VStack(
-                alignment: .leading,
-                spacing: 4
-            ) {
-
-                Text("Your Collection")
-                    .font(
-                        .system(
-                            size: 12,
-                            weight: .medium
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-
-                Text("All Maps")
-                    .font(
-                        .system(
-                            size: 28,
-                            weight: .bold,
-                            design: .rounded
-                        )
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-
-                Text(
-                    "\(maps.count) \(maps.count == 1 ? "map" : "maps") saved"
-                )
-                .font(
-                    .system(size: 12)
-                )
-                .foregroundStyle(
-                    CartographerTheme.textSecondary
-                )
-            }
-
-            Spacer()
-
-            Menu {
-
-                ForEach(
-                    SortOption.allCases
-                ) { option in
-
-                    Button {
-
-                        sortOption = option
-
-                    } label: {
-
-                        Label(
-                            option.rawValue,
-                            systemImage:
-                                sortOption == option
-                                ? "checkmark"
-                                : option.icon
-                        )
-                    }
-                }
-
-            } label: {
-
-                Image(
-                    systemName: "arrow.up.arrow.down"
-                )
-                .font(
-                    .system(
-                        size: 15,
-                        weight: .semibold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-                .frame(
-                    width: 42,
-                    height: 42
-                )
-                .background {
-
-                    CartographerTheme.cardBackground
-                }
-                .clipShape(Circle())
-                .overlay {
-
-                    Circle()
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 1
-                        )
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Search Bar
-
-private extension AllMapsView {
-
-    var searchBar: some View {
-
-        HStack(spacing: 11) {
-
-            Image(
-                systemName: "magnifyingglass"
-            )
-            .foregroundStyle(
-                CartographerTheme.textSecondary
-            )
-
-            TextField(
-                "Search maps...",
-                text: $searchText
-            )
-            .font(
-                .system(size: 14)
-            )
-            .foregroundStyle(
-                CartographerTheme.textPrimary
-            )
-
-            if !searchText.isEmpty {
-
-                Button {
-
-                    searchText = ""
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            "xmark.circle.fill"
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.textSecondary
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 15)
-        .frame(height: 48)
-        .background {
-
-            CartographerTheme.cardBackground
-        }
-        .clipShape(
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-        )
-        .overlay {
-
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-            .stroke(
-                CartographerTheme.divider,
-                lineWidth: 1
-            )
-        }
-    }
-}
-
 // MARK: - Map Count Header
 
 private extension AllMapsView {
@@ -407,7 +241,7 @@ private extension AllMapsView {
 
             Text(
                 searchText.isEmpty
-                ? "All Maps"
+                ? "Your Collection"
                 : "Search Results"
             )
             .font(
@@ -1146,6 +980,7 @@ private extension AllMapsView {
         map.isFavorite.toggle()
 
         saveContext(
+            change: .favorite(.map, map.name, map.isFavorite),
             message: "Failed to update favorite"
         )
     }
@@ -1162,6 +997,7 @@ private extension AllMapsView {
         map.isPinned.toggle()
 
         saveContext(
+            change: .pinned(map.name, map.isPinned),
             message: "Failed to update pin"
         )
     }
@@ -1180,9 +1016,9 @@ private extension AllMapsView {
         let mapID = map.id
         let mapName = map.name
 
-        recentItems.removeMap(
-            mapID
-        )
+        let children = map.places.map(\.id)
+        let thumbnail = map.localThumbnail
+
 
         modelContext.delete(
             map
@@ -1190,13 +1026,17 @@ private extension AllMapsView {
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(.deleted(.map, mapName))
+            recentItems.removeMap(mapID)
+            for id in children { recentItems.removePlace(id) }
+            if let thumbnail { try? FileManager.default.removeItem(at: thumbnail) }
 
             print(
                 "🗑️ Deleted map: \(mapName)"
             )
 
         } catch {
+            modelContext.rollback()
 
             print(
                 "❌ Failed to delete map: \(error)"
@@ -1212,14 +1052,16 @@ private extension AllMapsView {
 private extension AllMapsView {
 
     func saveContext(
+        change: LibraryChange,
         message: String
     ) {
 
         do {
 
-            try modelContext.save()
+            try modelContext.saveReporting(change)
 
         } catch {
+            modelContext.rollback()
 
             print(
                 "❌ \(message): \(error)"

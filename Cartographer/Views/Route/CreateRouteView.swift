@@ -11,6 +11,7 @@ import MapKit
 import CoreLocation
 
 struct CreateRouteView: View {
+    private var preferences = MapPreferences()
 
     // MARK: - Environment
 
@@ -167,17 +168,26 @@ struct CreateRouteView: View {
 
     // MARK: - Body
 
+    @State private var saveFailed = false
     var body: some View {
 
         VStack(spacing: 0) {
 
             header
 
-            mapSection
-
-            routeInformation
-
-            saveButton
+            GeometryReader { space in
+                ScrollView {
+                    VStack(spacing: 14) {
+                        mapSection
+                            .frame(height: min(520, max(300, space.size.height - 294)))
+                        routeInformation
+                        saveButton
+                    }
+                    .padding(.bottom, 12)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+            }
         }
         .background(
             CartographerTheme.background
@@ -186,6 +196,7 @@ struct CreateRouteView: View {
 
         // MARK: Map Style Sheet
 
+        .alert("Unable to save the route.", isPresented: $saveFailed) {}
         .sheet(
             isPresented:
                 $showingMapStyleSheet
@@ -247,92 +258,35 @@ struct CreateRouteView: View {
 private extension CreateRouteView {
 
     var header: some View {
+        ZStack(alignment: .leading) {
+            VStack(spacing: 2) {
+                Text("Create Route")
+                    .font(.headline)
+                    .foregroundStyle(CartographerTheme.textPrimary)
+                Text(map.name)
+                    .font(.caption)
+                    .foregroundStyle(CartographerTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 52)
+            .frame(maxWidth: .infinity)
 
-        HStack {
-
-            Button {
-
-                dismiss()
-
-            } label: {
-
-                Image(
-                    systemName:
-                        "xmark"
-                )
-                .font(
-                    .system(
-                        size: 16,
-                        weight: .bold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-                .frame(
-                    width: 42,
-                    height: 42
-                )
-                .background(
-                    CartographerTheme.cardBackground
-                )
-                .clipShape(
-                    Circle()
-                )
-                .overlay {
-
-                    Circle()
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 1
-                        )
-                }
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(CartographerTheme.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(CartographerTheme.cardBackground, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Spacer()
-
-            VStack(spacing: 3) {
-
-                Text(
-                    "Create Route"
-                )
-                .font(
-                    .title3.weight(
-                        .bold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textPrimary
-                )
-
-                Text(
-                    map.name
-                )
-                .font(
-                    .caption
-                )
-                .foregroundStyle(
-                    CartographerTheme.textSecondary
-                )
-            }
-
-            Spacer()
-
-            Color.clear
-                .frame(
-                    width: 42,
-                    height: 42
-                )
+            .accessibilityLabel("Close")
         }
-        .padding(
-            .horizontal,
-            20
-        )
-        .padding(
-            .vertical,
-            10
-        )
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -353,7 +307,7 @@ private extension CreateRouteView {
 
                     // MARK: User
 
-                    UserAnnotation()
+                    if preferences.showUser { UserAnnotation() }
 
                     // MARK: Route Line
 
@@ -423,6 +377,8 @@ private extension CreateRouteView {
                 .mapStyle(
                     currentMapStyle
                 )
+
+                .mapControls { if preferences.compass { MapCompass() } }
 
                 // IMPORTANT:
                 // Do not continuously assign
@@ -518,11 +474,7 @@ private extension CreateRouteView {
             .horizontal,
             12
         )
-        .frame(
-            maxWidth: .infinity,
-            minHeight: 400,
-            maxHeight: 520
-        )
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -959,12 +911,7 @@ private extension CreateRouteView {
         _ item: MKMapItem
     ) {
 
-        guard let coordinate =
-            item.placemark.location?
-                .coordinate
-        else {
-            return
-        }
+        let coordinate = item.location.coordinate
 
         selectedSearchCoordinate =
             coordinate
@@ -1012,53 +959,7 @@ private extension CreateRouteView {
         _ item: MKMapItem
     ) -> String {
 
-        let placemark =
-            item.placemark
-
-        var components:
-            [String] = []
-
-        if let number =
-            placemark.subThoroughfare,
-           let street =
-            placemark.thoroughfare {
-
-            components.append(
-                "\(number) \(street)"
-            )
-
-        } else if let street =
-                    placemark.thoroughfare {
-
-            components.append(
-                street
-            )
-        }
-
-        if let locality =
-            placemark.locality {
-
-            components.append(
-                locality
-            )
-        }
-
-        if let state =
-            placemark.administrativeArea {
-
-            components.append(
-                state
-            )
-        }
-
-        if components.isEmpty {
-
-            return "Location"
-        }
-
-        return components.joined(
-            separator: ", "
-        )
+        item.address?.fullAddress ?? item.name ?? "Location"
     }
 
     func searchResultIcon(
@@ -1632,486 +1533,110 @@ private extension CreateRouteView {
 private extension CreateRouteView {
 
     var routeInformation: some View {
-
-        VStack(
-            spacing: 14
-        ) {
-
-            // MARK: Route Name
-
-            VStack(
-                alignment: .leading,
-                spacing: 8
-            ) {
-
-                Text(
-                    "ROUTE NAME"
-                )
-                .font(
-                    .caption.weight(
-                        .bold
-                    )
-                )
-                .foregroundStyle(
-                    CartographerTheme.textSecondary
-                )
-
-                HStack(
-                    spacing: 12
-                ) {
-
-                    Image(
-                        systemName:
-                            "point.topleft.down.curvedto.point.bottomright.up"
-                    )
-                    .foregroundStyle(
-                        CartographerTheme.primary
-                    )
-
-                    TextField(
-                        "e.g. Kedarnath Trail",
-                        text:
-                            $routeName
-                    )
-                    .textInputAutocapitalization(
-                        .words
-                    )
-                    .autocorrectionDisabled()
-                    .foregroundStyle(
-                        CartographerTheme.textPrimary
-                    )
-                    .tint(
-                        CartographerTheme.primary
-                    )
+        VStack(spacing: 12) {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(CartographerTheme.primaryGradient,
+                                    in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Route name")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(CartographerTheme.textSecondary)
+                        TextField("e.g. Morning walk", text: $routeName)
+                            .font(.body.weight(.semibold))
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .accessibilityLabel("Route name")
+                    }
                 }
-                .padding(
-                    .horizontal,
-                    16
-                )
-                .frame(
-                    height: 52
-                )
-                .background(
-                    CartographerTheme.cardBackground
-                )
-                .clipShape(
-                    RoundedRectangle(
-                        cornerRadius: 16,
-                        style: .continuous
-                    )
-                )
-                .overlay {
+                .padding(14)
 
-                    RoundedRectangle(
-                        cornerRadius: 16,
-                        style: .continuous
-                    )
-                    .stroke(
-                        CartographerTheme.divider,
-                        lineWidth: 1
-                    )
+                Divider().padding(.horizontal, 16)
+
+                HStack(spacing: 0) {
+                    routeStat("Points", value: String(points.count), icon: "mappin")
+                    Divider()
+                    routeStat("Direct", value: routeDistanceText, icon: "arrow.left.and.right")
+                    Divider()
+                    routeStat("Est. walk", value: estimatedTimeText, icon: "figure.walk")
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 12)
             }
+            .background(CartographerTheme.cardBackground, in: RoundedRectangle(cornerRadius: 22))
 
-            // MARK: Statistics
-
-            HStack(
-                spacing: 10
-            ) {
-
-                routeStatCard(
-                    icon:
-                        "mappin.and.ellipse",
-                    title:
-                        "Points",
-                    value:
-                        "\(points.count)"
-                )
-
-                routeStatCard(
-                    icon:
-                        "arrow.triangle.swap",
-                    title:
-                        "Distance",
-                    value:
-                        routeDistanceText
-                )
-
-                routeStatCard(
-                    icon:
-                        "clock",
-                    title:
-                        "Time",
-                    value:
-                        estimatedTimeText
-                )
-            }
-
-            // MARK: Controls
-
-            HStack(
-                spacing: 10
-            ) {
-
+            HStack(spacing: 10) {
                 Button {
-
                     isAddingPoint.toggle()
-
-                    if !isAddingPoint {
-
-                        selectedSearchCoordinate =
-                            nil
-                    }
-
+                    if !isAddingPoint { selectedSearchCoordinate = nil }
                 } label: {
-
-                    HStack(
-                        spacing: 8
-                    ) {
-
-                        Image(
-                            systemName:
-                                isAddingPoint
-                                ? "hand.tap.fill"
-                                : "plus.circle.fill"
-                        )
-
-                        Text(
-                            isAddingPoint
-                            ? "Tap Map"
-                            : "Add Point"
-                        )
-                    }
-                    .font(
-                        .subheadline.weight(
-                            .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        isAddingPoint
-                        ? .white
-                        : CartographerTheme.primary
-                    )
-                    .frame(
-                        maxWidth: .infinity
-                    )
-                    .frame(
-                        height: 48
-                    )
-                    .background(
-                        isAddingPoint
-                        ? AnyShapeStyle(
-                            CartographerTheme
-                                .primaryGradient
-                        )
-                        : AnyShapeStyle(
-                            CartographerTheme
-                                .cardBackground
-                        )
-                    )
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                    )
-                    .overlay {
-
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 1
-                        )
-                    }
+                    Label(isAddingPoint ? "Cancel" : "Add Point",
+                          systemImage: isAddingPoint ? "xmark" : "plus.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(CartographerTheme.primary)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(CartographerTheme.primary.opacity(0.12), in: Capsule())
                 }
-                .buttonStyle(
-                    .plain
-                )
 
-                // MARK: Undo
-
-                Button {
-
-                    guard
-                        !points.isEmpty
-                    else {
-                        return
-                    }
-
-                    points.removeLast()
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            "arrow.uturn.backward"
-                    )
-                    .font(
-                        .system(
-                            size: 17,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        points.isEmpty
-                        ? CartographerTheme.textSecondary
-                        : CartographerTheme.primary
-                    )
-                    .frame(
-                        width: 48,
-                        height: 48
-                    )
-                    .background(
-                        CartographerTheme.cardBackground
-                    )
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                    )
-                    .overlay {
-
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 1
-                        )
-                    }
+                Button { _ = points.popLast() } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .foregroundStyle(points.isEmpty ? Color.secondary : CartographerTheme.primary)
+                        .frame(width: 48, height: 48)
+                        .background(CartographerTheme.cardBackground, in: Circle())
                 }
-                .buttonStyle(
-                    .plain
-                )
-                .disabled(
-                    points.isEmpty
-                )
+                .accessibilityLabel("Undo last point")
+                .disabled(points.isEmpty)
 
-                // MARK: Clear
-
-                Button {
-
-                    guard
-                        !points.isEmpty
-                    else {
-                        return
-                    }
-
-                    showingClearAlert =
-                        true
-
-                } label: {
-
-                    Image(
-                        systemName:
-                            "trash"
-                    )
-                    .font(
-                        .system(
-                            size: 17,
-                            weight: .semibold
-                        )
-                    )
-                    .foregroundStyle(
-                        points.isEmpty
-                        ? CartographerTheme.textSecondary
-                        : .red
-                    )
-                    .frame(
-                        width: 48,
-                        height: 48
-                    )
-                    .background(
-                        CartographerTheme.cardBackground
-                    )
-                    .clipShape(
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                    )
-                    .overlay {
-
-                        RoundedRectangle(
-                            cornerRadius: 15,
-                            style: .continuous
-                        )
-                        .stroke(
-                            CartographerTheme.divider,
-                            lineWidth: 1
-                        )
-                    }
+                Button { showingClearAlert = true } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(points.isEmpty ? Color.secondary : Color.red)
+                        .frame(width: 48, height: 48)
+                        .background(CartographerTheme.cardBackground, in: Circle())
                 }
-                .buttonStyle(
-                    .plain
-                )
-                .disabled(
-                    points.isEmpty
-                )
+                .accessibilityLabel("Clear all points")
+                .disabled(points.isEmpty)
             }
+            .buttonStyle(.plain)
         }
-        .padding(
-            .horizontal,
-            16
-        )
-        .padding(
-            .top,
-            14
-        )
+        .padding(.horizontal, 14)
     }
 
-    func routeStatCard(
-        icon: String,
-        title: String,
-        value: String
-    ) -> some View {
-
-        VStack(
-            spacing: 6
-        ) {
-
-            Image(
-                systemName:
-                    icon
-            )
-            .font(
-                .system(
-                    size: 16,
-                    weight: .semibold
-                )
-            )
-            .foregroundStyle(
-                CartographerTheme.primary
-            )
-
-            Text(
-                value
-            )
-            .font(
-                .subheadline.weight(
-                    .bold
-                )
-            )
-            .foregroundStyle(
-                CartographerTheme.textPrimary
-            )
-
-            Text(
-                title
-            )
-            .font(
-                .caption2
-            )
-            .foregroundStyle(
-                CartographerTheme.textSecondary
-            )
+    func routeStat(_ title: String, value: String, icon: String) -> some View {
+        VStack(spacing: 5) {
+            Text(value)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(CartographerTheme.textPrimary)
+                .minimumScaleFactor(0.75)
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .foregroundStyle(CartographerTheme.primary)
+                Text(title)
+                    .foregroundStyle(CartographerTheme.textSecondary)
+            }
+            .font(.caption)
         }
-        .frame(
-            maxWidth: .infinity
-        )
-        .frame(
-            height: 78
-        )
-        .background(
-            CartographerTheme.cardBackground
-        )
-        .clipShape(
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-        )
-        .overlay {
-
-            RoundedRectangle(
-                cornerRadius: 16,
-                style: .continuous
-            )
-            .stroke(
-                CartographerTheme.divider,
-                lineWidth: 1
-            )
-        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
-}
-
-// MARK: - Save
-
-private extension CreateRouteView {
 
     var saveButton: some View {
-
-        Button {
-
-            saveRoute()
-
-        } label: {
-
-            HStack(
-                spacing: 10
-            ) {
-
-                Image(
-                    systemName:
-                        "checkmark.circle.fill"
-                )
-
-                Text(
-                    "Save Route"
-                )
-                .font(
-                    .headline.weight(
-                        .bold
-                    )
-                )
-            }
-            .foregroundStyle(
-                .white
-            )
-            .frame(
-                maxWidth: .infinity
-            )
-            .frame(
-                height: 56
-            )
-            .background(
-                canSave
-                ? AnyShapeStyle(
-                    CartographerTheme
-                        .primaryGradient
-                )
-                : AnyShapeStyle(
-                    Color.gray.opacity(
-                        0.35
-                    )
-                )
-            )
-            .clipShape(
-                RoundedRectangle(
-                    cornerRadius: 18,
-                    style: .continuous
-                )
-            )
+        Button(action: saveRoute) {
+            Label("Save Route", systemImage: "checkmark.circle.fill")
+                .font(.headline)
+                .foregroundStyle(canSave ? Color.white : CartographerTheme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(canSave ? AnyShapeStyle(CartographerTheme.primaryGradient)
+                                    : AnyShapeStyle(Color.secondary.opacity(0.13)), in: Capsule())
         }
-        .buttonStyle(
-            .plain
-        )
-        .disabled(
-            !canSave
-        )
-        .padding(
-            .horizontal,
-            16
-        )
-        .padding(
-            .vertical,
-            12
-        )
+        .buttonStyle(.plain)
+        .disabled(!canSave)
+        .padding(.horizontal, 14)
     }
 
     func saveRoute() {
@@ -2162,9 +1687,7 @@ private extension CreateRouteView {
                     longitude:
                         coordinate.longitude,
                     order:
-                        index,
-                    route:
-                        newRoute
+                        index
                 )
 
             newRoute.points.append(
@@ -2172,28 +1695,18 @@ private extension CreateRouteView {
             )
         }
 
-        // Add route to map
-
-        map.routes.append(
-            newRoute
-        )
-
-        map.routeCount =
-            map.routes.count
-
         // Insert
 
-        modelContext.insert(
-            newRoute
-        )
+        modelContext.insert(newRoute)
+        map.routeCount = map.routes.count
 
         do {
 
-            try modelContext.save()
-
+            try modelContext.saveReporting(.created(.route, newRoute.name))
             dismiss()
-
         } catch {
+            modelContext.rollback()
+            saveFailed = true
 
             print(
                 "❌ Failed to save route: \(error.localizedDescription)"
